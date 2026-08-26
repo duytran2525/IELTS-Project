@@ -1,0 +1,13 @@
+# Secrets - KHONG bao gio commit
+.env
+
+# Outputs sinh ra khi chay pipeline
+notion_database_schema.json
+keep_separate_cache.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
