@@ -11,3 +11,7 @@ __pycache__/
 
 # Jupyter
 .ipynb_checkpoints/
+
+# Runtime artifacts
+pipeline.log
+checkpoint.json
