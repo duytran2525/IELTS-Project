@@ -125,6 +125,14 @@
 
 <hr />
 
+<!-- API Token -->
+<div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
+  <label style="margin:0;">API Token</label>
+  <input id="apiToken" type="password" style="width:300px;padding:8px 10px;" placeholder="Token trong .env (nếu có)" />
+  <button class="btn-outline" onclick="runPipeline_saveToken()">Lưu</button>
+  <span id="tokenStatus" style="color:var(--muted);font-size:0.8rem;"></span>
+</div>
+
 <!-- Pipeline Controls -->
 <div style="margin-top:16px;">
   <label>Thao tác</label>
@@ -142,6 +150,21 @@
 <script>
 const API = "http://127.0.0.1:8000";
 let suggestions = [];
+
+// === Auth ===
+function getToken() { return (localStorage.getItem("apiToken") || "").trim(); }
+function authHeaders(base = {}) {
+  const t = getToken();
+  if (t) base["Authorization"] = "Bearer " + t;
+  return base;
+}
+function runPipeline_saveToken() {
+  localStorage.setItem("apiToken", document.getElementById("apiToken").value.trim());
+  const st = document.getElementById("tokenStatus");
+  st.textContent = "Đã lưu";
+  setTimeout(() => (st.textContent = ""), 1500);
+}
+document.getElementById("apiToken").value = getToken();
 
 function setStatus(msg, type) {
   const el = document.getElementById("status");
@@ -162,7 +185,7 @@ async function analyze() {
   try {
     const resp = await fetch(API + "/suggest-words", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: authHeaders({"Content-Type": "application/json"}),
       body: JSON.stringify({
         passage,
         max_words: parseInt(document.getElementById("maxWords").value) || 15,
@@ -235,7 +258,7 @@ async function importSelected() {
   try {
     const resp = await fetch(API + "/create-rows", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: authHeaders({"Content-Type": "application/json"}),
       body: JSON.stringify({
         words: checked.map(w => ({
           word: w.word,
@@ -283,7 +306,7 @@ async function translateWord(idx) {
   try {
     const resp = await fetch(API + "/translate", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: authHeaders({"Content-Type": "application/json"}),
       body: JSON.stringify({ word: word.word, context: word.context_sentence || "" })
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -304,7 +327,7 @@ async function translateAll() {
   try {
     const resp = await fetch(API + "/batch-translate", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: authHeaders({"Content-Type": "application/json"}),
       body: JSON.stringify({
         words: suggestions.map(w => ({ word: w.word, context: w.context_sentence || "" }))
       })
@@ -338,7 +361,7 @@ async function runPipeline(mode, params) {
   try {
     const resp = await fetch(API + "/run-pipeline", {
       method: "POST",
-      headers: {"Content-Type": "application/json"},
+      headers: authHeaders({"Content-Type": "application/json"}),
       body: JSON.stringify(Object.assign({ mode }, params || {}))
     });
     if (!resp.ok) {

@@ -3,7 +3,8 @@
   "name": "IELTS Vocab Pro",
   "version": "0.1.0",
   "description": "Capture IELTS reading passages, highlight unknown words, AI suggests vocabulary, import to Notion.",
-  "permissions": ["sidePanel", "activeTab", "scripting"],
+  "permissions": ["sidePanel", "activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1:8000/*"],
   "side_panel": {
     "default_path": "sidepanel.html"
   },

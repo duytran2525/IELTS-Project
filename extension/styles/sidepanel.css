@@ -31,6 +31,11 @@ input, select { background: var(--card); border: 1px solid var(--border); border
 input:focus, select:focus { outline: none; border-color: var(--accent); }
 .input-sm { width: 55px; }
 
+/* API token */
+.token-row { display: flex; gap: 6px; align-items: center; margin-bottom: 14px; }
+.token-input { flex: 1; font-family: monospace; }
+.token-row .muted.ok { color: var(--green); }
+
 /* Sections */
 .section { margin-bottom: 16px; }
 .section > label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }

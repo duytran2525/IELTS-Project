@@ -1,6 +1,18 @@
 // sidepanel.js — main logic
 
 const API = "http://127.0.0.1:8000";
+const TOKEN_KEY = "apiToken";
+
+// === Auth ===
+function getToken() {
+  return (window.__apiToken || "").trim();
+}
+function authHeaders(base = {}) {
+  const t = getToken();
+  if (t) base["Authorization"] = "Bearer " + t;
+  return base;
+}
+
 let state = { passage: "", selectedWords: [] };
 let suggestions = [];
 let pipelinePolling = null;
@@ -21,6 +33,23 @@ chrome.runtime.sendMessage({ type: "GET_STATE" }, (resp) => {
     renderPassage();
     renderSelectedWords();
   }
+});
+
+// === Token init ===
+chrome.storage.local.get(TOKEN_KEY, (data) => {
+  window.__apiToken = data[TOKEN_KEY] || "";
+  document.getElementById("apiToken").value = window.__apiToken;
+});
+
+document.getElementById("btnSaveToken").addEventListener("click", () => {
+  const v = document.getElementById("apiToken").value.trim();
+  window.__apiToken = v;
+  chrome.storage.local.set({ [TOKEN_KEY]: v }, () => {
+    const st = document.getElementById("tokenStatus");
+    st.textContent = "Đã lưu" + (v ? "" : " (tắt auth)");
+    st.className = "muted ok";
+    setTimeout(() => (st.textContent = ""), 1500);
+  });
 });
 
 // === Passage ===
@@ -118,7 +147,7 @@ async function analyze() {
   try {
     const resp = await fetch(API + "/suggest-words", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         passage,
         max_words: parseInt(document.getElementById("maxWords").value) || 15,
@@ -127,6 +156,9 @@ async function analyze() {
       }),
     });
     if (!resp.ok) {
+      if (resp.status === 401) {
+        throw new Error("Không có quyền — hãy nhập API Token (trong .env) vào ô phía trên rồi bấm Lưu.");
+      }
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${resp.status}`);
     }
@@ -222,7 +254,7 @@ async function translateWord(idx) {
   try {
     const resp = await fetch(API + "/translate", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ word: word.word, context: word.context_sentence || "" }),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -246,7 +278,7 @@ async function translateAll() {
   try {
     const resp = await fetch(API + "/batch-translate", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         words: words.map((w) => ({ word: w.word, context: w.context_sentence || "" })),
       }),
@@ -297,7 +329,7 @@ async function importSelected() {
   try {
     const resp = await fetch(API + "/create-rows", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         words: checked.map((w) => ({
           word: w.word,
@@ -335,7 +367,7 @@ async function runPipeline(mode, params = {}) {
   try {
     const resp = await fetch(API + "/run-pipeline", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ mode, ...params }),
     });
     if (!resp.ok) {

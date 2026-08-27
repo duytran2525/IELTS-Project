@@ -3,6 +3,7 @@ Chay: python server.py  hoac  uvicorn server:app --reload
 """
 import json
 import math
+import os
 import pathlib
 import re
 import sys
@@ -13,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests as http_requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -65,6 +66,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ------------------------------------------------------------------
+# Simple bearer-token auth for write endpoints (protect against local
+# info-leak / accidental pipeline triggers from other local processes).
+# API_TOKEN lives in .env. Empty token => auth disabled.
+# ------------------------------------------------------------------
+API_TOKEN = os.getenv("API_TOKEN", "").strip()
+
+
+def require_auth(authorization: str | None = Header(default=None)):
+    if not API_TOKEN:
+        return  # auth disabled
+    expected = f"Bearer {API_TOKEN}"
+    got = (authorization or "").strip()
+    if got != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
 
 # ==========================================
 # Request / Response Models
@@ -197,7 +215,7 @@ def split_passage_into_chunks(text, target_words=TARGET_CHUNK_WORDS):
     return chunks
 
 
-@app.post("/suggest-words")
+@app.post("/suggest-words", dependencies=[Depends(require_auth)])
 def suggest_words(req: SuggestRequest):
     if not req.passage.strip():
         raise HTTPException(400, "Passage trong")
@@ -296,7 +314,7 @@ def suggest_words(req: SuggestRequest):
     }
 
 
-@app.post("/create-rows")
+@app.post("/create-rows", dependencies=[Depends(require_auth)])
 def create_rows(req: CreateRowsRequest):
     existing_words = {
         it["word"].strip().lower()
@@ -346,7 +364,7 @@ def create_rows(req: CreateRowsRequest):
     return {"created": created, "skipped": skipped, "created_ids": created_ids}
 
 
-@app.post("/translate")
+@app.post("/translate", dependencies=[Depends(require_auth)])
 def translate_word(req: TranslateRequest):
     from prompts.translate import build_single_translate_prompt
 
@@ -362,7 +380,7 @@ def translate_word(req: TranslateRequest):
         raise HTTPException(502, f"Lỗi dịch: {e}")
 
 
-@app.post("/batch-translate")
+@app.post("/batch-translate", dependencies=[Depends(require_auth)])
 def batch_translate(req: BatchTranslateRequest):
     from prompts.translate import build_translate_prompt
 
@@ -382,7 +400,7 @@ def batch_translate(req: BatchTranslateRequest):
         raise HTTPException(502, f"Lỗi dịch batch: {e}")
 
 
-@app.post("/run-pipeline")
+@app.post("/run-pipeline", dependencies=[Depends(require_auth)])
 def run_pipeline(req: PipelineRequest):
     with _pipeline_lock:
         if _pipeline_state["running"]:
@@ -553,7 +571,7 @@ def _get_rich_text(props, name):
 TRANSLATE_BATCH_SIZE = 20
 
 
-@app.post("/translate-untranslated")
+@app.post("/translate-untranslated", dependencies=[Depends(require_auth)])
 def translate_untranslated(batch_size: int = TRANSLATE_BATCH_SIZE):
     """Query tu chua co Meaning (VN), chia batch (moi batch <= TRANSLATE_BATCH_SIZE),
     translate tung batch va PATCH len Notion."""
