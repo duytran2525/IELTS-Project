@@ -4,7 +4,7 @@ Bạn là chuyên gia ngôn ngữ học IELTS. Phân tích đoạn passage bên 
 - Academic vocabulary, C1-C2 level
 - Collocations học thuật (verb+noun, adj+noun)
 - Phrasal verbs / idioms trong ngữ cảnh học thuật
-- Từ band level 6.5-8 (không quá dễ, không quá hiếm)
+- Chỉ chọn từ có band level trong khoảng: {band_min}-{band_max}
 - **BỎ QUA:** từ phổ thông (the, a, is, go...), tên riêng, con số, từ lặp >3 lần
 
 ## Yêu cầu:
@@ -28,3 +28,4 @@ Bạn là chuyên gia ngôn ngữ học IELTS. Phân tích đoạn passage bên 
 
 ## Passage:
 {passage}
+

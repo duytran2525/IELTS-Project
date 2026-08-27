@@ -36,8 +36,26 @@
 
   <!-- Step 3: AI Analysis -->
   <section class="section">
+    <label>Phân tích AI</label>
     <div class="analyze-row">
       <input id="maxWords" type="number" value="15" min="3" max="30" class="input-sm" title="Số từ gợi ý" />
+      <select id="bandMin" class="input-sm" title="Band level tối thiểu">
+        <option value="5">5</option>
+        <option value="5.5">5.5</option>
+        <option value="6" selected>6</option>
+        <option value="6.5">6.5</option>
+        <option value="7">7</option>
+        <option value="7.5">7.5</option>
+        <option value="8">8</option>
+      </select>
+      <span class="muted">–</span>
+      <select id="bandMax" class="input-sm" title="Band level tối đa">
+        <option value="7">7</option>
+        <option value="7.5">7.5</option>
+        <option value="8">8</option>
+        <option value="8.5">8.5</option>
+        <option value="9" selected>9</option>
+      </select>
       <button id="btnAnalyze">Phân tích AI</button>
     </div>
     <span id="analyzeStatus" class="muted"></span>
@@ -77,6 +95,7 @@
       <button class="btn-sm" id="btnAudit">Audit</button>
       <button class="btn-sm" id="btnRecheck">Recheck</button>
       <button class="btn-sm" id="btnConfusable">Confusable</button>
+      <button class="btn-sm" id="btnTranslateUntranslated">Dịch bổ sung</button>
     </div>
     <div id="pipelineStatus" class="muted" style="margin-top:6px;"></div>
     <div id="pipelineProgress" class="muted"></div>

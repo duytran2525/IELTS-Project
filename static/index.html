@@ -85,6 +85,22 @@
     <option value="Speaking">Speaking</option>
   </select>
   <input id="maxWords" type="number" value="15" min="3" max="30" style="width:80px;" title="Số từ tối đa AI gợi ý" />
+  <select id="bandMin" style="width:70px;padding:10px 6px;" title="Band level tối thiểu">
+    <option value="5">5</option>
+    <option value="5.5">5.5</option>
+    <option value="6" selected>6</option>
+    <option value="6.5">6.5</option>
+    <option value="7">7</option>
+    <option value="7.5">7.5</option>
+    <option value="8">8</option>
+  </select>
+  <select id="bandMax" style="width:70px;padding:10px 6px;" title="Band level tối đa">
+    <option value="7">7</option>
+    <option value="7.5">7.5</option>
+    <option value="8">8</option>
+    <option value="8.5">8.5</option>
+    <option value="9" selected>9</option>
+  </select>
 </div>
 
 <div class="btn-row">
@@ -116,6 +132,7 @@
     <button class="btn-outline" onclick="runPipeline('audit')">Audit</button>
     <button class="btn-outline" onclick="runPipeline('recheck')">Recheck</button>
     <button class="btn-outline" onclick="runPipeline('confusable')">Confusable</button>
+    <button class="btn-outline" onclick="translateUntranslated()">Dịch từ chưa dịch</button>
   </div>
   <div id="pipelineStatus" class="status-info" style="margin-top:8px;"></div>
 </div>
@@ -148,7 +165,9 @@ async function analyze() {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         passage,
-        max_words: parseInt(document.getElementById("maxWords").value) || 15
+        max_words: parseInt(document.getElementById("maxWords").value) || 15,
+        band_min: parseFloat(document.getElementById("bandMin").value) || 6,
+        band_max: parseFloat(document.getElementById("bandMax").value) || 9
       })
     });
     if (!resp.ok) {
@@ -348,6 +367,29 @@ async function runPipeline(mode) {
         }
       } catch {}
     }, 3000);
+  } catch (e) {
+    statusEl.textContent = `Lỗi: ${e.message}`;
+    statusEl.className = "status-err";
+  }
+}
+
+async function translateUntranslated() {
+  const statusEl = document.getElementById("pipelineStatus");
+  statusEl.textContent = "Đang tìm và dịch các từ chưa có nghĩa...";
+  statusEl.className = "status-info";
+  try {
+    const resp = await fetch(API + "/translate-untranslated", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"}
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    statusEl.textContent = data.message ||
+      `Xong: dịch ${data.translated} từ, bỏ qua ${data.skipped} từ, lỗi ${data.failed || 0}`;
+    statusEl.className = "status-ok";
   } catch (e) {
     statusEl.textContent = `Lỗi: ${e.message}`;
     statusEl.className = "status-err";

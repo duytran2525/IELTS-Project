@@ -73,6 +73,7 @@ document.getElementById("btnTranslateAll").addEventListener("click", translateAl
 document.getElementById("btnAudit").addEventListener("click", () => runPipeline("audit"));
 document.getElementById("btnRecheck").addEventListener("click", () => runPipeline("recheck"));
 document.getElementById("btnConfusable").addEventListener("click", () => runPipeline("confusable"));
+document.getElementById("btnTranslateUntranslated").addEventListener("click", translateUntranslated);
 
 // === Analyze ===
 
@@ -95,6 +96,8 @@ async function analyze() {
       body: JSON.stringify({
         passage,
         max_words: parseInt(document.getElementById("maxWords").value) || 15,
+        band_min: parseFloat(document.getElementById("bandMin").value) || 6,
+        band_max: parseFloat(document.getElementById("bandMax").value) || 9,
       }),
     });
     if (!resp.ok) {
@@ -354,6 +357,36 @@ function startPipelinePolling() {
       // ignore polling errors
     }
   }, 3000);
+}
+
+// === Translate untranslated in Notion ===
+
+async function translateUntranslated() {
+  const statusEl = document.getElementById("pipelineStatus");
+  const btn = document.getElementById("btnTranslateUntranslated");
+  btn.disabled = true;
+  statusEl.textContent = "Đang tìm và dịch các từ chưa có nghĩa...";
+  statusEl.className = "muted";
+  statusEl.classList.remove("status-ok", "status-err");
+  try {
+    const resp = await fetch(API + "/translate-untranslated", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    statusEl.textContent =
+      data.message || `Xong: dịch ${data.translated} từ, lỗi ${data.failed || 0}`;
+    statusEl.className = "status-ok";
+  } catch (e) {
+    statusEl.textContent = "Lỗi: " + e.message;
+    statusEl.className = "status-err";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // === Helpers ===

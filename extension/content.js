@@ -9,7 +9,21 @@
   // === Passage Detection ===
 
   function detectPassage() {
-    // Try largest paragraph block first
+    try {
+      // 1) Try Readability (Mozilla) for best article extraction
+      if (typeof Readability === "function" && document.body) {
+        const clone = document.cloneNode(true);
+        const reader = new Readability(clone);
+        const article = reader.parse();
+        if (article && article.textContent && article.textContent.trim().length > 100) {
+          return article.textContent.trim();
+        }
+      }
+    } catch (err) {
+      // fall back to heuristic below
+    }
+
+    // 2) Heuristic: largest paragraph block
     const paragraphs = [...document.querySelectorAll("p, div.text, article p, .content p, .passage")];
     if (paragraphs.length === 0) return "";
 

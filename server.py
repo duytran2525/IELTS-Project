@@ -68,6 +68,8 @@ app.add_middleware(
 class SuggestRequest(BaseModel):
     passage: str
     max_words: int = 15
+    band_min: float = 6.0
+    band_max: float = 9.0
 
 class SuggestedWord(BaseModel):
     word: str
@@ -137,8 +139,11 @@ def suggest_words(req: SuggestRequest):
         raise HTTPException(400, "Passage trong")
 
     prompt_tpl = PROMPT_FILE.read_text(encoding="utf-8")
-    prompt = prompt_tpl.replace("{passage}", req.passage).replace(
-        "{max_words}", str(req.max_words)
+    prompt = (
+        prompt_tpl.replace("{passage}", req.passage)
+        .replace("{max_words}", str(req.max_words))
+        .replace("{band_min}", str(req.band_min))
+        .replace("{band_max}", str(req.band_max))
     )
 
     try:
@@ -235,12 +240,9 @@ def create_rows(req: CreateRowsRequest):
 
 @app.post("/translate")
 def translate_word(req: TranslateRequest):
-    prompt = (
-        f"Dịch từ/cụm từ tiếng Anh sau sang tiếng Việt, trong ngữ cảnh được cho. "
-        f"Trả về JSON:\n"
-        f'{{"word": "{req.word}", "meaning_vi": "...", "context_vi": "..."}}\n\n'
-        f"Từ: {req.word}\nNgữ cảnh: {req.context or '(không có ngữ cảnh)'}"
-    )
+    from prompts.translate import build_single_translate_prompt
+
+    prompt = build_single_translate_prompt(req.word, req.context)
     try:
         resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
         raw = resp.text or ""
@@ -254,16 +256,13 @@ def translate_word(req: TranslateRequest):
 
 @app.post("/batch-translate")
 def batch_translate(req: BatchTranslateRequest):
+    from prompts.translate import build_translate_prompt
+
     words_json = json.dumps(
         [{"word": w.word, "context": w.context} for w in req.words],
         ensure_ascii=False,
     )
-    prompt = (
-        f"Dịch các từ/cụm từ tiếng Anh sau sang tiếng Việt. "
-        f"Trả về JSON array:\n"
-        f'[{{"word": "...", "meaning_vi": "...", "context_vi": "..."}}]\n\n'
-        f"Danh sách:\n{words_json}"
-    )
+    prompt = build_translate_prompt(words_json)
     try:
         resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
         raw = resp.text or ""
@@ -386,6 +385,91 @@ def vocab_list():
     return {"words": get_vocab_words(fetch_type="all")}
 
 
+def _get_rich_text(props, name):
+    rt = props.get(name, {}).get("rich_text", [])
+    return rt[0].get("plain_text", "") if rt else ""
+
+
+@app.post("/translate-untranslated")
+def translate_untranslated():
+    """Query Nga tu chua co Meaning (VN), batch translate va ghi de len Notion."""
+    # Query pages with empty Meaning (VN)
+    payload = {
+        "page_size": 100,
+        "filter": {"property": "Meaning (VN)", "rich_text": {"is_empty": True}},
+    }
+    resp = notion_request(
+        "POST",
+        f"https://api.notion.com/v1/databases/{DATABASE_ID}/query",
+        json=payload,
+    )
+    pages = resp.json().get("results", [])
+
+    if not pages:
+        return {"translated": 0, "skipped": 0, "message": "Khong con tu nao can dich"}
+
+    # Collect words + context
+    words = []
+    pending = []
+    for p in pages:
+        props = p["properties"]
+        title = props.get("Word / Phrase", {}).get("title", [])
+        word = title[0].get("plain_text", "") if title else ""
+        if not word:
+            continue
+        context = _get_rich_text(props, "Context (Original Sentence)")
+        words.append({"word": word, "context": context})
+        pending.append({"page_id": p["id"], "word": word})
+
+    # Safely dump with UTF-8 escaping for JSON inline in prompt
+    words_json = json.dumps(words, ensure_ascii=False, default=str)
+
+    from prompts.translate import build_translate_prompt
+    prompt = build_translate_prompt(words_json)
+
+    try:
+        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+        raw = resp.text or ""
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if not m:
+            return {"translated": 0, "skipped": len(pending), "message": "Gemini khong tra ve JSON"}
+        translations = json.loads(m.group(0))
+    except Exception as e:
+        raise HTTPException(502, f"Loi dich: {e}")
+
+    # Map translations -> pages and update only Meaning (VN)
+    translated = 0
+    failed = 0
+    trans_by_word = {t.get("word", "").strip().lower(): t for t in translations}
+    for item in pending:
+        t = trans_by_word.get(item["word"].strip().lower())
+        if not t:
+            failed += 1
+            continue
+        meaning = (t.get("meaning_vi") or "").strip()
+        if not meaning:
+            failed += 1
+            continue
+        url = f"https://api.notion.com/v1/pages/{item['page_id']}"
+        patch = {"properties": {
+            "Meaning (VN)": {"rich_text": [{"text": {"content": meaning[:2000]}}]},
+        }}
+        try:
+            r = notion_request("PATCH", url, json=patch)
+            if r.status_code == 200:
+                translated += 1
+            else:
+                failed += 1
+        except Exception:
+            failed += 1
+        time.sleep(0.35)
+
+    return {
+        "translated": translated,
+        "skipped": len(pages) - translated - failed,
+        "failed": failed,
+        "total_found": len(pages),
+    }
 @app.get("/confusable-db")
 def confusable_db():
     resp = notion_request(
