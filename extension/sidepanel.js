@@ -3,6 +3,7 @@
 const API = "http://127.0.0.1:8000";
 let state = { passage: "", selectedWords: [] };
 let suggestions = [];
+let pipelinePolling = null;
 
 // === Init ===
 
@@ -14,7 +15,6 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-// Request initial state
 chrome.runtime.sendMessage({ type: "GET_STATE" }, (resp) => {
   if (resp) {
     state = resp;
@@ -32,7 +32,8 @@ function renderPassage() {
     el.textContent = state.passage;
     len.textContent = `${state.passage.length} ký tự`;
   } else {
-    el.innerHTML = '<span class="muted">Không tìm thấy passage. Hãy bôi đen đoạn văn trên trang rồi bấm "Tìm lại".</span>';
+    el.innerHTML =
+      '<span class="muted">Không tìm thấy passage. Hãy bôi đen đoạn văn trên trang rồi bấm "Tìm lại".</span>';
     len.textContent = "";
   }
 }
@@ -43,26 +44,20 @@ function renderSelectedWords() {
   const section = document.getElementById("selectedSection");
   const container = document.getElementById("selectedWords");
   const count = document.getElementById("selCount");
-
   if (!state.selectedWords || state.selectedWords.length === 0) {
     section.style.display = "none";
     return;
   }
-
   section.style.display = "block";
   count.textContent = state.selectedWords.length;
-  container.innerHTML = state.selectedWords
-    .map((w) => `<span class="chip">${esc(w)}</span>`)
-    .join("");
+  container.innerHTML = state.selectedWords.map((w) => `<span class="chip">${esc(w)}</span>`).join("");
 }
 
-// === Buttons ===
+// === Event Listeners ===
 
 document.getElementById("btnDetect").addEventListener("click", () => {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    if (tabs[0]?.id) {
-      chrome.tabs.sendMessage(tabs[0].id, { type: "GET_PASSAGE" });
-    }
+    if (tabs[0]?.id) chrome.tabs.sendMessage(tabs[0].id, { type: "GET_PASSAGE" });
   });
 });
 
@@ -73,8 +68,11 @@ document.getElementById("btnClear").addEventListener("click", () => {
 });
 
 document.getElementById("btnAnalyze").addEventListener("click", analyze);
-
 document.getElementById("btnImport").addEventListener("click", importSelected);
+document.getElementById("btnTranslateAll").addEventListener("click", translateAll);
+document.getElementById("btnAudit").addEventListener("click", () => runPipeline("audit"));
+document.getElementById("btnRecheck").addEventListener("click", () => runPipeline("recheck"));
+document.getElementById("btnConfusable").addEventListener("click", () => runPipeline("confusable"));
 
 // === Analyze ===
 
@@ -84,7 +82,6 @@ async function analyze() {
     setStatus("analyzeStatus", "Hãy tìm passage trước!", "err");
     return;
   }
-
   const btn = document.getElementById("btnAnalyze");
   const statusEl = document.getElementById("analyzeStatus");
   btn.disabled = true;
@@ -100,15 +97,12 @@ async function analyze() {
         max_words: parseInt(document.getElementById("maxWords").value) || 15,
       }),
     });
-
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${resp.status}`);
     }
-
     const data = await resp.json();
     suggestions = data.suggestions || [];
-
     renderResults(suggestions, state.selectedWords, data.duplicates_skipped || 0);
     document.getElementById("resultsSection").style.display = "block";
     document.getElementById("importSection").style.display = "block";
@@ -130,11 +124,8 @@ async function analyze() {
 function renderResults(aiSuggestions, userSelected, dupSkipped) {
   const container = document.getElementById("wordList");
   const total = document.getElementById("totalWords");
-
-  // Merge: user-selected words (pre-checked) + AI suggestions (unchecked)
   const allWords = [];
 
-  // User-selected words first (pre-checked)
   for (const w of userSelected) {
     allWords.push({
       word: w,
@@ -147,7 +138,6 @@ function renderResults(aiSuggestions, userSelected, dupSkipped) {
     });
   }
 
-  // AI suggestions (not already in user-selected)
   const userSet = new Set(userSelected.map((w) => w.toLowerCase()));
   for (const s of aiSuggestions) {
     if (!userSet.has(s.word?.toLowerCase())) {
@@ -158,15 +148,17 @@ function renderResults(aiSuggestions, userSelected, dupSkipped) {
   container.innerHTML = allWords
     .map(
       (w, i) => `
-    <div class="word-card ${w.isUserSelected ? "user-selected" : ""}">
+    <div class="word-card ${w.isUserSelected ? "user-selected" : ""}" id="card-${i}">
       <div class="word-header">
         <input type="checkbox" data-idx="${i}" ${w.checked ? "checked" : ""} class="word-cb" />
         <span class="word-text">${esc(w.word)}</span>
         ${w.band_level ? `<span class="badge badge-band">Band ${esc(w.band_level)}</span>` : ""}
         ${w.suggested_type ? `<span class="badge badge-type">${esc(w.suggested_type)}</span>` : ""}
+        <button class="btn-translate" data-idx="${i}" title="Dịch từ này">🇻🇳</button>
       </div>
       ${w.context_sentence ? `<div class="word-context">"${esc(w.context_sentence)}"</div>` : ""}
       ${w.reason ? `<div class="word-reason">${esc(w.reason)}</div>` : ""}
+      <div class="word-translation" id="trans-${i}" style="display:none;"></div>
     </div>
   `
     )
@@ -174,9 +166,12 @@ function renderResults(aiSuggestions, userSelected, dupSkipped) {
 
   total.textContent = allWords.length;
   document.getElementById("selectAll").checked = true;
-
-  // Store for import
   window._importWords = allWords;
+
+  // Bind translate buttons
+  container.querySelectorAll(".btn-translate").forEach((btn) => {
+    btn.addEventListener("click", () => translateWord(parseInt(btn.dataset.idx)));
+  });
 }
 
 function toggleAll() {
@@ -185,6 +180,73 @@ function toggleAll() {
 }
 window.toggleAll = toggleAll;
 
+// === Translate ===
+
+async function translateWord(idx) {
+  const word = window._importWords?.[idx];
+  if (!word) return;
+  const el = document.getElementById(`trans-${idx}`);
+  el.style.display = "block";
+  el.innerHTML = '<span class="muted">Đang dịch...</span>';
+  el.className = "word-translation";
+
+  try {
+    const resp = await fetch(API + "/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: word.word, context: word.context_sentence || "" }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    el.innerHTML = `<strong>${esc(data.meaning_vi || "")}</strong>${
+      data.context_vi ? `<br/><span class="muted">${esc(data.context_vi)}</span>` : ""
+    }`;
+    el.className = "word-translation translation-ok";
+  } catch (e) {
+    el.innerHTML = `<span class="status-err">Lỗi dịch: ${esc(e.message)}</span>`;
+  }
+}
+
+async function translateAll() {
+  const words = window._importWords || [];
+  if (!words.length) return;
+  const btn = document.getElementById("btnTranslateAll");
+  btn.disabled = true;
+  btn.textContent = "Đang dịch...";
+
+  try {
+    const resp = await fetch(API + "/batch-translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        words: words.map((w) => ({ word: w.word, context: w.context_sentence || "" })),
+      }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const trans = data.translations || [];
+
+    for (let i = 0; i < words.length; i++) {
+      const t = trans.find((t) => t.word?.toLowerCase() === words[i].word?.toLowerCase());
+      if (t) {
+        const el = document.getElementById(`trans-${i}`);
+        if (el) {
+          el.style.display = "block";
+          el.innerHTML = `<strong>${esc(t.meaning_vi || "")}</strong>${
+            t.context_vi ? `<br/><span class="muted">${esc(t.context_vi)}</span>` : ""
+          }`;
+          el.className = "word-translation translation-ok";
+        }
+      }
+    }
+  } catch (e) {
+    setStatus("importStatus", "Lỗi dịch batch: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Dịch tất cả";
+  }
+}
+
 // === Import ===
 
 async function importSelected() {
@@ -192,17 +254,14 @@ async function importSelected() {
   const checked = [...document.querySelectorAll(".word-cb:checked")].map(
     (cb) => words[parseInt(cb.dataset.idx)]
   );
-
   if (!checked.length) {
     setStatus("importStatus", "Chọn ít nhất 1 từ!", "err");
     return;
   }
-
   const source = document.getElementById("source").value.trim();
   const taskType = document.getElementById("taskType").value;
   const btn = document.getElementById("btnImport");
   const statusEl = document.getElementById("importStatus");
-
   btn.disabled = true;
   statusEl.textContent = "Đang import...";
 
@@ -219,12 +278,10 @@ async function importSelected() {
         })),
       }),
     });
-
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${resp.status}`);
     }
-
     const data = await resp.json();
     setStatus(
       "importStatus",
@@ -236,6 +293,67 @@ async function importSelected() {
   } finally {
     btn.disabled = false;
   }
+}
+
+// === Pipeline ===
+
+async function runPipeline(mode) {
+  const btn = document.getElementById(`btn${mode.charAt(0).toUpperCase() + mode.slice(1)}`);
+  const statusEl = document.getElementById("pipelineStatus");
+  const progressEl = document.getElementById("pipelineProgress");
+
+  try {
+    const resp = await fetch(API + "/run-pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    setStatus("pipelineStatus", `${mode} đã bắt đầu...`, "info");
+    progressEl.textContent = "";
+    startPipelinePolling();
+  } catch (e) {
+    setStatus("pipelineStatus", `Lỗi: ${e.message}`, "err");
+  }
+}
+
+function startPipelinePolling() {
+  if (pipelinePolling) clearInterval(pipelinePolling);
+  pipelinePolling = setInterval(async () => {
+    try {
+      const resp = await fetch(API + "/pipeline-status");
+      const data = await resp.json();
+      const progressEl = document.getElementById("pipelineProgress");
+
+      if (data.running) {
+        progressEl.textContent = data.progress || "Đang chạy...";
+        progressEl.className = "muted";
+      } else {
+        clearInterval(pipelinePolling);
+        pipelinePolling = null;
+        if (data.last_result) {
+          const r = data.last_result;
+          if (r.error) {
+            setStatus("pipelineStatus", `Lỗi: ${r.error}`, "err");
+          } else {
+            setStatus(
+              "pipelineStatus",
+              `Hoàn thành: ${r.done || 0} thành công, ${r.errors || 0} lỗi`,
+              "ok"
+            );
+          }
+        } else {
+          setStatus("pipelineStatus", "Hoàn thành", "ok");
+        }
+        progressEl.textContent = "";
+      }
+    } catch {
+      // ignore polling errors
+    }
+  }, 3000);
 }
 
 // === Helpers ===

@@ -85,6 +85,13 @@ class CreateRowRequest(BaseModel):
 class CreateRowsRequest(BaseModel):
     words: list[CreateRowRequest]
 
+class TranslateRequest(BaseModel):
+    word: str
+    context: str = ""
+
+class BatchTranslateRequest(BaseModel):
+    words: list[TranslateRequest]
+
 class PipelineRequest(BaseModel):
     mode: str = "generate"
     limit: int | None = None
@@ -224,6 +231,48 @@ def create_rows(req: CreateRowsRequest):
         time.sleep(0.35)
 
     return {"created": created, "skipped": skipped, "created_ids": created_ids}
+
+
+@app.post("/translate")
+def translate_word(req: TranslateRequest):
+    prompt = (
+        f"Dịch từ/cụm từ tiếng Anh sau sang tiếng Việt, trong ngữ cảnh được cho. "
+        f"Trả về JSON:\n"
+        f'{{"word": "{req.word}", "meaning_vi": "...", "context_vi": "..."}}\n\n'
+        f"Từ: {req.word}\nNgữ cảnh: {req.context or '(không có ngữ cảnh)'}"
+    )
+    try:
+        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+        raw = resp.text or ""
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        return {"word": req.word, "meaning_vi": raw.strip(), "context_vi": ""}
+    except Exception as e:
+        raise HTTPException(502, f"Lỗi dịch: {e}")
+
+
+@app.post("/batch-translate")
+def batch_translate(req: BatchTranslateRequest):
+    words_json = json.dumps(
+        [{"word": w.word, "context": w.context} for w in req.words],
+        ensure_ascii=False,
+    )
+    prompt = (
+        f"Dịch các từ/cụm từ tiếng Anh sau sang tiếng Việt. "
+        f"Trả về JSON array:\n"
+        f'[{{"word": "...", "meaning_vi": "...", "context_vi": "..."}}]\n\n'
+        f"Danh sách:\n{words_json}"
+    )
+    try:
+        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+        raw = resp.text or ""
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if m:
+            return {"translations": json.loads(m.group(0))}
+        return {"translations": []}
+    except Exception as e:
+        raise HTTPException(502, f"Lỗi dịch batch: {e}")
 
 
 @app.post("/run-pipeline")

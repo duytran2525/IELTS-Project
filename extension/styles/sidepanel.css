@@ -49,6 +49,19 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 /* Analyze row */
 .analyze-row { display: flex; gap: 8px; align-items: center; }
 
+/* Translate */
+.btn-translate { background: none; border: none; font-size: 14px; cursor: pointer;
+                 padding: 0 2px; opacity: 0.6; transition: opacity .2s; }
+.btn-translate:hover { opacity: 1; }
+.word-translation { margin-top: 6px; padding: 6px 10px; background: #22c55e10;
+                    border: 1px solid #22c55e30; border-radius: 6px; font-size: 12px;
+                    line-height: 1.5; }
+.translation-ok { border-color: #22c55e50; }
+
+/* Pipeline */
+.pipeline-row { display: flex; gap: 6px; }
+.pipeline-row .btn-sm { flex: 1; text-align: center; }
+
 /* Import row */
 .import-row { display: flex; gap: 8px; }
 .import-row input { flex: 1; }

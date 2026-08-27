@@ -63,8 +63,23 @@
       <label for="selectAll">Chọn tất cả (<span id="totalWords">0</span> từ)</label>
     </div>
     <div id="wordList"></div>
-    <button class="btn-green" id="btnImport">Import vào Notion</button>
+    <div class="btn-row">
+      <button class="btn-green" id="btnImport">Import vào Notion</button>
+      <button class="btn-sm" id="btnTranslateAll" title="Dịch tất cả từ đang hiển thị">Dịch tất cả</button>
+    </div>
     <div id="importStatus" class="muted" style="margin-top:8px;"></div>
+  </section>
+
+  <!-- Pipeline Controls -->
+  <section class="section" id="pipelineSection">
+    <label>Pipeline</label>
+    <div class="pipeline-row">
+      <button class="btn-sm" id="btnAudit">Audit</button>
+      <button class="btn-sm" id="btnRecheck">Recheck</button>
+      <button class="btn-sm" id="btnConfusable">Confusable</button>
+    </div>
+    <div id="pipelineStatus" class="muted" style="margin-top:6px;"></div>
+    <div id="pipelineProgress" class="muted"></div>
   </section>
 </div>
 

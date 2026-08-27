@@ -58,6 +58,13 @@
   .stats { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
   .select-all-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
   .select-all-row label { margin-bottom: 0; cursor: pointer; font-size: 0.85rem; color: var(--text); }
+  .btn-translate { background: none; border: none; font-size: 14px; cursor: pointer;
+                   padding: 0 2px; opacity: 0.6; transition: opacity .2s; }
+  .btn-translate:hover { opacity: 1; }
+  .word-translation { margin-top: 8px; padding: 6px 10px; background: #22c55e10;
+                      border: 1px solid #22c55e30; border-radius: 6px; font-size: 0.82rem; line-height: 1.5; }
+  .translation-ok { border-color: #22c55e50; }
+  .status-info { color: #a78bfa; font-size: 0.85rem; }
   hr { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
 </style>
 </head>
@@ -95,8 +102,22 @@
   <div id="wordList"></div>
   <div class="btn-row">
     <button class="btn-green" id="importBtn" onclick="importSelected()">Import vào Notion</button>
+    <button class="btn-outline" onclick="translateAll()" title="Dịch tất cả từ">Dịch tất cả</button>
     <span id="importStatus" style="display:none;"></span>
   </div>
+</div>
+
+<hr />
+
+<!-- Pipeline Controls -->
+<div style="margin-top:16px;">
+  <label>Pipeline</label>
+  <div class="btn-row" style="margin-top:6px;">
+    <button class="btn-outline" onclick="runPipeline('audit')">Audit</button>
+    <button class="btn-outline" onclick="runPipeline('recheck')">Recheck</button>
+    <button class="btn-outline" onclick="runPipeline('confusable')">Confusable</button>
+  </div>
+  <div id="pipelineStatus" class="status-info" style="margin-top:8px;"></div>
 </div>
 
 <div id="status"></div>
@@ -153,15 +174,17 @@ function renderSuggestions(words, dupSkipped) {
   if (!words.length) { results.style.display = "none"; return; }
 
   container.innerHTML = words.map((w, i) => `
-    <div class="word-card">
+    <div class="word-card" id="card-${i}">
       <div class="word-header">
         <input type="checkbox" data-idx="${i}" checked class="word-cb" />
         <span class="word-text">${esc(w.word)}</span>
         ${w.band_level ? `<span class="badge badge-band">Band ${esc(w.band_level)}</span>` : ""}
         ${w.suggested_type ? `<span class="badge badge-type">${esc(w.suggested_type)}</span>` : ""}
+        <button class="btn-translate" onclick="translateWord(${i})" title="Dịch">🇻🇳</button>
       </div>
       ${w.context_sentence ? `<div class="word-context">"${esc(w.context_sentence)}"</div>` : ""}
       ${w.reason ? `<div class="word-reason">${esc(w.reason)}</div>` : ""}
+      <div class="word-translation" id="trans-${i}" style="display:none;"></div>
     </div>
   `).join("");
 
@@ -230,6 +253,105 @@ function esc(s) {
   const d = document.createElement("div");
   d.textContent = s || "";
   return d.innerHTML;
+}
+
+async function translateWord(idx) {
+  const word = suggestions[idx];
+  if (!word) return;
+  const el = document.getElementById(`trans-${idx}`);
+  el.style.display = "block";
+  el.innerHTML = '<span class="muted">Đang dịch...</span>';
+  try {
+    const resp = await fetch(API + "/translate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ word: word.word, context: word.context_sentence || "" })
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    el.innerHTML = `<strong>${esc(data.meaning_vi || "")}</strong>` +
+      (data.context_vi ? `<br/><span class="muted">${esc(data.context_vi)}</span>` : "");
+    el.className = "word-translation translation-ok";
+  } catch (e) {
+    el.innerHTML = `<span class="status-err">Lỗi: ${esc(e.message)}</span>`;
+  }
+}
+
+async function translateAll() {
+  if (!suggestions.length) return;
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = "Đang dịch...";
+  try {
+    const resp = await fetch(API + "/batch-translate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        words: suggestions.map(w => ({ word: w.word, context: w.context_sentence || "" }))
+      })
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const trans = data.translations || [];
+    for (let i = 0; i < suggestions.length; i++) {
+      const t = trans.find(t => t.word?.toLowerCase() === suggestions[i].word?.toLowerCase());
+      if (t) {
+        const el = document.getElementById(`trans-${i}`);
+        if (el) {
+          el.style.display = "block";
+          el.innerHTML = `<strong>${esc(t.meaning_vi || "")}</strong>` +
+            (t.context_vi ? `<br/><span class="muted">${esc(t.context_vi)}</span>` : "");
+          el.className = "word-translation translation-ok";
+        }
+      }
+    }
+  } catch (e) {
+    setStatus("Lỗi dịch: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Dịch tất cả";
+  }
+}
+
+let pipelinePoll = null;
+async function runPipeline(mode) {
+  const statusEl = document.getElementById("pipelineStatus");
+  try {
+    const resp = await fetch(API + "/run-pipeline", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ mode })
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    statusEl.textContent = `${mode} đã bắt đầu...`;
+    statusEl.className = "status-info";
+    if (pipelinePoll) clearInterval(pipelinePoll);
+    pipelinePoll = setInterval(async () => {
+      try {
+        const r = await fetch(API + "/pipeline-status");
+        const d = await r.json();
+        if (d.running) {
+          statusEl.textContent = `Đang chạy: ${d.progress || "..."}`;
+        } else {
+          clearInterval(pipelinePoll);
+          pipelinePoll = null;
+          if (d.last_result?.error) {
+            statusEl.textContent = `Lỗi: ${d.last_result.error}`;
+            statusEl.className = "status-err";
+          } else {
+            statusEl.textContent = `Hoàn thành: ${d.last_result?.done || 0} thành công, ${d.last_result?.errors || 0} lỗi`;
+            statusEl.className = "status-ok";
+          }
+        }
+      } catch {}
+    }, 3000);
+  } catch (e) {
+    statusEl.textContent = `Lỗi: ${e.message}`;
+    statusEl.className = "status-err";
+  }
 }
 </script>
 </body>
