@@ -111,6 +111,8 @@ class CreateRowRequest(BaseModel):
 
 class CreateRowsRequest(BaseModel):
     words: list[CreateRowRequest]
+    auto_translate: bool = False
+    batch_size: int | None = None
 
 class TranslateRequest(BaseModel):
     word: str
@@ -383,7 +385,25 @@ def create_rows(req: CreateRowsRequest):
             skipped += 1
         time.sleep(0.35)
 
-    return {"created": created, "skipped": skipped, "created_ids": created_ids}
+    auto_started = False
+    if created and req.auto_translate:
+        with _pipeline_lock:
+            if not _pipeline_state["running"]:
+                _pipeline_state["running"] = True
+                _pipeline_state["progress"] = "Dang tu dong dich cac tu moi..."
+                threading.Thread(
+                    target=_auto_translate_worker,
+                    args=(req.batch_size or BATCH_SIZE,),
+                    daemon=True,
+                ).start()
+                auto_started = True
+
+    return {
+        "created": created,
+        "skipped": skipped,
+        "created_ids": created_ids,
+        "auto_translate_started": auto_started,
+    }
 
 
 @app.post("/translate", dependencies=[Depends(require_auth)])
@@ -420,6 +440,78 @@ def batch_translate(req: BatchTranslateRequest):
         return {"translations": []}
     except Exception as e:
         raise HTTPException(502, f"Lỗi dịch batch: {e}")
+
+
+def _translate_loop(batch_size, limit=None):
+    """Shared translate routine: fetch empty-only words (respecting checkpoint),
+    run generate->audit->recheck 3-layer on each batch, write to Notion + checkpoint."""
+    items = get_vocab_words(fetch_type="empty_only")
+    done_ids = load_checkpoint("translate")
+    if done_ids:
+        items = [it for it in items if it["page_id"] not in done_ids]
+    items = items[:limit] if limit else items
+    _reset_progress("translate", len(items), batch_size)
+    _pipeline_state["progress"] = (
+        f"Tim thay {len(items)} tu trong nghia, batch {batch_size}"
+        + (f" (bo qua {len(done_ids)} da xu ly)" if done_ids else "")
+    )
+    if not items:
+        _pipeline_state["last_result"] = {"done": 0, "errors": 0}
+        return
+
+    done, errors = 0, 0
+    for i in range(0, len(items), batch_size):
+        batch = items[i : i + batch_size]
+        _pipeline_state["current_batch"] = i // batch_size + 1
+        _pipeline_state["batch_words"] = [it["word"] for it in batch]
+        _pipeline_state["progress"] = (
+            f"Dang dich batch {_pipeline_state['current_batch']}/"
+            f"{_pipeline_state['total_batches']}: {_pipeline_state['batch_words']}"
+        )
+        raw = ask_gemini_for_batch_vocab(batch)
+        if not raw:
+            errors += len(batch)
+            _pipeline_state["errors"] = errors
+            continue
+        audited = audit_and_fix_vocab_batch(raw)
+        final = final_recheck_vocab_batch(audited)
+        for item in batch:
+            matched = next(
+                (
+                    r
+                    for r in final
+                    if r.get("word", "").strip().lower()
+                    == item["word"].strip().lower()
+                ),
+                None,
+            )
+            if matched:
+                try:
+                    _ns["update_notion_page"](item["page_id"], matched)
+                    save_checkpoint("translate", item["page_id"])
+                    done += 1
+                    _pipeline_state["done"] = done
+                except Exception:
+                    errors += 1
+                    _pipeline_state["errors"] = errors
+            else:
+                errors += 1
+                _pipeline_state["errors"] = errors
+            time.sleep(0.5)
+        time.sleep(15)
+    if errors == 0:
+        clear_checkpoint("translate")
+    _pipeline_state["last_result"] = {"done": done, "errors": errors}
+
+
+def _auto_translate_worker(batch_size):
+    try:
+        _translate_loop(batch_size)
+    except Exception as e:
+        _pipeline_state["last_result"] = {"error": str(e)}
+    finally:
+        _pipeline_state["running"] = False
+        _pipeline_state["progress"] = ""
 
 
 @app.post("/run-pipeline", dependencies=[Depends(require_auth)])
@@ -500,65 +592,7 @@ def run_pipeline(req: PipelineRequest):
                 _pipeline_state["last_result"] = {"status": "done"}
 
             elif req.mode == "translate":
-                batch_size = req.batch_size or BATCH_SIZE
-                items = get_vocab_words(fetch_type="empty_only")
-                done_ids = load_checkpoint("translate")
-                if done_ids:
-                    items = [it for it in items if it["page_id"] not in done_ids]
-                items = items[: req.limit] if req.limit else items
-                _reset_progress("translate", len(items), batch_size)
-                _pipeline_state["progress"] = (
-                    f"Tim thay {len(items)} tu trong nghia, batch {batch_size}"
-                    + (f" (bo qua {len(done_ids)} da xu ly)" if done_ids else "")
-                )
-                if not items:
-                    _pipeline_state["last_result"] = {"done": 0, "errors": 0}
-                    return
-
-                done, errors = 0, 0
-                for i in range(0, len(items), batch_size):
-                    batch = items[i : i + batch_size]
-                    _pipeline_state["current_batch"] = i // batch_size + 1
-                    _pipeline_state["batch_words"] = [it["word"] for it in batch]
-                    _pipeline_state["progress"] = (
-                        f"Dang dich batch {_pipeline_state['current_batch']}/"
-                        f"{_pipeline_state['total_batches']}: "
-                        f"{_pipeline_state['batch_words']}"
-                    )
-                    raw = ask_gemini_for_batch_vocab(batch)
-                    if not raw:
-                        errors += len(batch)
-                        _pipeline_state["errors"] = errors
-                        continue
-                    audited = audit_and_fix_vocab_batch(raw)
-                    final = final_recheck_vocab_batch(audited)
-                    for item in batch:
-                        matched = next(
-                            (
-                                r
-                                for r in final
-                                if r.get("word", "").strip().lower()
-                                == item["word"].strip().lower()
-                            ),
-                            None,
-                        )
-                        if matched:
-                            try:
-                                _ns["update_notion_page"](item["page_id"], matched)
-                                save_checkpoint("translate", item["page_id"])
-                                done += 1
-                                _pipeline_state["done"] = done
-                            except Exception:
-                                errors += 1
-                                _pipeline_state["errors"] = errors
-                        else:
-                            errors += 1
-                            _pipeline_state["errors"] = errors
-                        time.sleep(0.5)
-                    time.sleep(15)
-                if errors == 0:
-                    clear_checkpoint("translate")
-                _pipeline_state["last_result"] = {"done": done, "errors": errors}
+                _translate_loop(req.batch_size or BATCH_SIZE, req.limit)
 
             elif req.mode in ("audit", "recheck"):
                 is_audit = req.mode == "audit"

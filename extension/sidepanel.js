@@ -337,6 +337,8 @@ async function importSelected() {
           source: source,
           task_type: taskType ? [taskType] : [],
         })),
+        auto_translate: true,
+        batch_size: parseInt(document.getElementById("translateBatchSize").value) || 20,
       }),
     });
     if (!resp.ok) {
@@ -349,6 +351,10 @@ async function importSelected() {
       `Tạo ${data.created} từ` + (data.skipped ? `, bỏ qua ${data.skipped} trùng` : ""),
       "ok"
     );
+    if (data.auto_translate_started) {
+      setStatus("pipelineStatus", "Đã import, đang tự dịch 3 lớp ở nền...", "info");
+      startPipelinePolling(null);
+    }
   } catch (e) {
     setStatus("importStatus", "Lỗi: " + e.message, "err");
   } finally {
