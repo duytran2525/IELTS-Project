@@ -265,7 +265,7 @@ def suggest_words(req: SuggestRequest):
         while attempts < len(_ns.get("GEMINI_API_KEYS", [1])) * 2:
             try:
                 response = cli.models.generate_content(
-                    model="gemini-3.6-flash",
+                    model="gemini-3.5-flash-lite",
                     contents=prompt,
                 )
                 break
@@ -412,7 +412,7 @@ def translate_word(req: TranslateRequest):
 
     prompt = build_single_translate_prompt(req.word, req.context)
     try:
-        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+        resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
         raw = resp.text or ""
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if m:
@@ -432,7 +432,7 @@ def batch_translate(req: BatchTranslateRequest):
     )
     prompt = build_translate_prompt(words_json)
     try:
-        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+        resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
         raw = resp.text or ""
         m = re.search(r"\[.*\]", raw, re.DOTALL)
         if m:
@@ -812,7 +812,7 @@ def translate_untranslated(batch_size: int = TRANSLATE_BATCH_SIZE):
         prompt = build_translate_prompt(words_json)
 
         try:
-            resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+            resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
             raw = resp.text or ""
             m = re.search(r"\[.*\]", raw, re.DOTALL)
             if not m:

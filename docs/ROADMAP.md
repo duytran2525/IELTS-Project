@@ -119,7 +119,57 @@ Giá trị chênh lệch lớn giữa các nguồn → **không tin số tuyệt
 
 ---
 
-## 6. Trạng thái triển khai hiện tại (đã LÀM)
+## 6. Pilot giai đoạn 2 — so sánh 8 tổ hợp model (đã xong, dữ liệu đầy đủ)
+
+> Dữ liệu thô: `docs/pilot_stage2_full.json` + `docs/pilot_stage2_results.json`
+> (không commit — file test data). Báo cáo tham khảo: `docs/pilot_stage2_report.md`.
+
+### Bối cảnh
+Giả lập pipeline thật: batch 10 từ, mỗi từ điền **17 cột** đúng `VocabAnalysis`
+(Type, Topic, Band, Register, Word Family, 2 loại Collocation, Preposition, Grammar
+Pattern, Common Mistakes, IPA & Stress, Mnemonic, Synonyms, Antonyms, Context, meaning VN).
+So sánh **8 tổ hợp** L/F × 3 lớp (gen → audit → recheck) dùng đúng 3 hàm thật
+(đã tham số hóa `model=`).
+
+### Kết quả định lượng (LLM-as-judge, judge CHÉO model khác model sản xuất)
+Tổng TB 16 cột, chỉ dùng **judge Flash** (cùng 1 judge để không thiên kiến):
+
+| Tổ hợp | gen / audit / recheck | Judge-Flash TB | Thời gian |
+|--------|----------------------|----------------|-----------|
+| **FLL** | Flash / Lite / Lite | **4.86** | ~100s |
+| FLF | Flash / Lite / Flash | **4.91** | ~141s |
+| FFF | Flash / Flash / Flash | **4.86** | ~189s |
+| LLF | Lite / Lite / Flash | **4.83** | ~96s |
+| LFL | Lite / Flash / Lite | **4.69** | ~77s |
+| LFF | Lite / Flash / Flash | **4.50** | ~86s |
+| FFL | Flash / Flash / Lite | **4.51** | ~151s |
+| **LLL** | Lite / Lite / Lite | **4.34** | ~38s |
+
+### 3 phát hiện then chốt
+1. **JUDGE BIAS lớn**: judge **Lite luôn chấm ~5.0** mọi tổ hợp; judge **Flash nghiêm
+   khắc hơn** (4.3–4.9). → Các điểm "5.0" tuyệt đối trước đây là do judge Lite dễ tính,
+   KHÔNG phản ánh chất lượng thật. So sánh công bằng PHẢI dùng cùng 1 judge (Flash).
+2. **Lớp GEN quyết định chất lượng**: tổ hợp gen bằng **Flash** (FLL/FLF/FFF) đứng
+   đầu (4.86–4.91) > gen bằng Lite (LLL 4.34, LFL 4.69). Kiểm chứng bằng mắt trên
+   "mitigate": Flash-gen cho Word Family đắt giá hơn (unmitigated), Collocation tự
+   nhiên hơn (mitigating factor/strategy), Grammar Pattern đầy đủ hơn (dạng bị động).
+3. **Flash ở audit/recheck KHÔNG sinh lợi**: FLL (audit+recheck Lite) 4.86 ≈ FFF (toàn
+   Flash) 4.86, thậm chí FFL (Flash audit) thấp (4.51). → dùng Lite cho 2 lớp sau là
+   đủ và rẻ/nhanh.
+
+### QUYẾT ĐỊNH ĐÃ CHỐT: **FLL**
+- **Lớp gen** = `gemini-3.6-flash` (chất lượng cao nhất, nhưng chỉ 1 Flash call/batch).
+- **Lớp audit + recheck** = `gemini-3.5-flash-lite` (đủ tốt, nhanh, quota gần như vô hạn).
+- Đã áp dụng:
+  - Notebook `Vocab Pro.ipynb`: default 3 hàm = gen Flash, audit/recheck Lite.
+  - `server.py`: các task nhẹ (suggest-words, /translate, /batch-translate,
+    `_translate_loop`) chuyển hẳn sang Flash-Lite (không còn Flash 3.6 trực tiếp).
+- Vận hành FLL: 15 passage/ngày → **15 Flash gen/batch** (~15 RPD) đúng trong quota
+  Flash 20RPD/key nhưng cần đủ key gen (xem mục 5).
+
+---
+
+## 7. Trạng thái triển khai hiện tại (đã LÀM)
 - Chia passage thông minh (câu/đoạn, không cắt giữa câu) + gọi song song trong `/suggest-words`.
 - Retry + `rotate_api_key()` tự động khi 429 trong suggest.
 - content.js: try/catch mọi `sendMessage` (hết lỗi "Extension context invalidated").
