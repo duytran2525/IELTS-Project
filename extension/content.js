@@ -162,49 +162,61 @@
   // === Clear highlights message ===
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === "CLEAR_HIGHLIGHTS") {
-      highlightedElements.forEach((el) => {
-        if (el.parentNode) {
-          el.parentNode.replaceChild(document.createTextNode(el.textContent), el);
-        }
-      });
-      highlightedElements = [];
-      selectedWords = [];
-    }
+    try {
+      if (msg.type === "CLEAR_HIGHLIGHTS") {
+        highlightedElements.forEach((el) => {
+          if (el.parentNode) {
+            el.parentNode.replaceChild(document.createTextNode(el.textContent), el);
+          }
+        });
+        highlightedElements = [];
+        selectedWords = [];
+      }
 
-    if (msg.type === "REMOVE_WORD") {
-      const word = msg.word;
-      const el = highlightedElements.find((e) => e.dataset.word === word);
-      removeWord(word, el);
-    }
+      if (msg.type === "REMOVE_WORD") {
+        const word = msg.word;
+        const el = highlightedElements.find((e) => e.dataset.word === word);
+        removeWord(word, el);
+      }
 
-    if (msg.type === "GET_PASSAGE") {
-      const passage = detectPassage();
-      chrome.runtime.sendMessage({
-        type: "PASSAGE_DETECTED",
-        passage,
-      });
+      if (msg.type === "GET_PASSAGE") {
+        const passage = detectPassage();
+        chrome.runtime.sendMessage({
+          type: "PASSAGE_DETECTED",
+          passage,
+        });
+      }
+    } catch (err) {
+      // never let a message-handler error break subsequent handlers
     }
   });
 
   // Auto-detect passage on load (and re-detect as SPA content renders)
   let detectedOnce = false;
   function tryAutoDetect(force) {
-    const passage = detectPassage();
-    if (passage.length > 50 && (!detectedOnce || force)) {
-      detectedOnce = true;
-      chrome.runtime.sendMessage({ type: "PASSAGE_DETECTED", passage });
+    try {
+      const passage = detectPassage();
+      if (passage.length > 50 && (!detectedOnce || force)) {
+        detectedOnce = true;
+        try {
+          chrome.runtime.sendMessage({ type: "PASSAGE_DETECTED", passage });
+        } catch (_) {}
+      }
+      return passage.length > 50;
+    } catch (_) {
+      return false;
     }
-    return passage.length > 50;
   }
 
   const initial = tryAutoDetect(false);
 
   // SPA: passage may appear after initial load — watch DOM changes.
   if (!initial && typeof MutationObserver === "function" && document.body) {
-    const observer = new MutationObserver(() => tryAutoDetect(false));
-    observer.observe(document.body, { childList: true, subtree: true });
-    // Stop after content is found (or after a timeout to avoid leaking).
-    setTimeout(() => observer.disconnect(), 30000);
+    try {
+      const observer = new MutationObserver(() => tryAutoDetect(false));
+      observer.observe(document.body, { childList: true, subtree: true });
+      // Stop after content is found (or after a timeout to avoid leaking).
+      setTimeout(() => observer.disconnect(), 30000);
+    } catch (_) {}
   }
 })();
