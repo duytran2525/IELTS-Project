@@ -1,0 +1,77 @@
+:root { --bg: #0f1117; --card: #1a1d27; --border: #2a2d3a; --text: #e2e4e9;
+        --muted: #6b7280; --accent: #6c5ce7; --accent-hover: #7c6ff7;
+        --green: #22c55e; --red: #ef4444; --amber: #f59e0b; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, 'Segoe UI', sans-serif; background: var(--bg);
+       color: var(--text); font-size: 13px; }
+.app { padding: 16px; }
+
+/* Header */
+.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.header h1 { font-size: 15px; font-weight: 700; }
+.header-actions { display: flex; gap: 6px; }
+
+/* Buttons */
+button { background: var(--accent); color: #fff; border: none; border-radius: 6px;
+         padding: 8px 14px; font-size: 12px; cursor: pointer; font-weight: 600; }
+button:hover { background: var(--accent-hover); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-sm { font-size: 11px; padding: 5px 10px; background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+.btn-sm:hover { border-color: var(--accent); color: var(--accent); background: var(--card); }
+.btn-icon { background: var(--card); border: 1px solid var(--border); color: var(--muted);
+            width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center;
+            justify-content: center; text-decoration: none; font-size: 13px; cursor: pointer; }
+.btn-icon:hover { border-color: var(--accent); color: var(--accent); }
+.btn-green { background: var(--green); }
+.btn-green:hover { background: #16a34a; }
+
+/* Inputs */
+input, select { background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+                padding: 7px 10px; color: var(--text); font-size: 12px; }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
+.input-sm { width: 55px; }
+
+/* Sections */
+.section { margin-bottom: 16px; }
+.section > label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+
+/* Passage */
+.passage-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+               padding: 10px 12px; max-height: 180px; overflow-y: auto; line-height: 1.6;
+               font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.passage-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+
+/* Word chips */
+.word-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { background: #fbbf2420; color: #fbbf24; padding: 3px 8px; border-radius: 12px;
+        font-size: 11px; font-weight: 600; border: 1px solid #fbbf2440; }
+
+/* Analyze row */
+.analyze-row { display: flex; gap: 8px; align-items: center; }
+
+/* Import row */
+.import-row { display: flex; gap: 8px; }
+.import-row input { flex: 1; }
+
+/* Word cards */
+.word-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+             padding: 10px 12px; margin-bottom: 8px; }
+.word-card:hover { border-color: var(--accent); }
+.word-card.user-selected { border-color: #fbbf24; background: #fbbf2408; }
+.word-header { display: flex; align-items: center; gap: 6px; }
+.word-text { font-weight: 700; font-size: 13px; }
+.badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; font-weight: 600; }
+.badge-band { background: #6c5ce720; color: #a78bfa; }
+.badge-type { background: #22c55e20; color: #4ade80; }
+.word-context { margin-top: 6px; font-size: 11px; color: var(--muted); font-style: italic; line-height: 1.4; }
+.word-reason { margin-top: 3px; font-size: 10px; color: var(--muted); }
+.word-cb { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+
+/* Select all */
+.select-all-row { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.select-all-row label { margin-bottom: 0; cursor: pointer; font-size: 12px; color: var(--text); }
+
+/* Status */
+.muted { color: var(--muted); font-size: 11px; }
+.status-ok { color: var(--green); font-size: 11px; }
+.status-err { color: var(--red); font-size: 11px; }

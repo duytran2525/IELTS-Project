@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "IELTS Vocab Pro",
+  "version": "0.1.0",
+  "description": "Capture IELTS reading passages, highlight unknown words, AI suggests vocabulary, import to Notion.",
+  "permissions": ["sidePanel", "activeTab", "scripting"],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Open IELTS Vocab Pro",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["styles/content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

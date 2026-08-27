@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IELTS Vocab Pro - Capture</title>
+<style>
+  :root { --bg: #0f1117; --card: #1a1d27; --border: #2a2d3a; --text: #e2e4e9;
+          --muted: #6b7280; --accent: #6c5ce7; --accent-hover: #7c6ff7;
+          --green: #22c55e; --red: #ef4444; --amber: #f59e0b; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, 'Segoe UI', sans-serif; background: var(--bg);
+         color: var(--text); max-width: 900px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 24px; }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
+  textarea { width: 100%; height: 180px; background: var(--card); border: 1px solid var(--border);
+             border-radius: 8px; padding: 12px; color: var(--text); font-size: 0.9rem;
+             resize: vertical; font-family: inherit; }
+  textarea:focus { outline: none; border-color: var(--accent); }
+  .row { display: flex; gap: 12px; margin-top: 12px; }
+  .row input { flex: 1; }
+  input, select { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+                  padding: 10px 12px; color: var(--text); font-size: 0.85rem; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { background: var(--accent); color: #fff; border: none; border-radius: 8px;
+           padding: 10px 20px; font-size: 0.85rem; cursor: pointer; font-weight: 600; }
+  button:hover { background: var(--accent-hover); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); background: transparent; }
+  .btn-green { background: var(--green); }
+  .btn-green:hover { background: #16a34a; }
+  .btn-row { display: flex; gap: 10px; margin-top: 16px; align-items: center; }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #fff;
+             border-top-color: transparent; border-radius: 50%; animation: spin .6s linear infinite;
+             vertical-align: middle; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #results { margin-top: 28px; }
+  .word-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+               padding: 14px 16px; margin-bottom: 10px; transition: border-color .2s; }
+  .word-card:hover { border-color: var(--accent); }
+  .word-card input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent);
+                                     cursor: pointer; margin-right: 10px; vertical-align: middle; }
+  .word-header { display: flex; align-items: center; gap: 8px; }
+  .word-text { font-weight: 700; font-size: 1.05rem; }
+  .badge { font-size: 0.7rem; padding: 2px 8px; border-radius: 20px; font-weight: 600; }
+  .badge-band { background: #6c5ce720; color: #a78bfa; }
+  .badge-type { background: #22c55e20; color: #4ade80; }
+  .word-context { margin-top: 8px; font-size: 0.82rem; color: var(--muted);
+                  font-style: italic; line-height: 1.5; }
+  .word-reason { margin-top: 4px; font-size: 0.8rem; color: var(--muted); }
+  #status { margin-top: 16px; padding: 12px 16px; border-radius: 8px; font-size: 0.85rem;
+            display: none; }
+  .status-ok { background: #22c55e15; border: 1px solid #22c55e40; color: var(--green); display: block; }
+  .status-err { background: #ef444415; border: 1px solid #ef444440; color: var(--red); display: block; }
+  .status-info { background: #6c5ce715; border: 1px solid #6c5ce740; color: #a78bfa; display: block; }
+  .stats { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
+  .select-all-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .select-all-row label { margin-bottom: 0; cursor: pointer; font-size: 0.85rem; color: var(--text); }
+  hr { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
+</style>
+</head>
+<body>
+
+<h1>IELTS Vocab Pro</h1>
+<p class="subtitle">Paste passage → AI phân tích → Chọn từ → Import Notion</p>
+
+<label>Passage (dán từ bài đọc IELTS):</label>
+<textarea id="passage" placeholder="The phenomenon of urban sprawl has underpinned a host of environmental concerns..."></textarea>
+
+<div class="row">
+  <input id="source" placeholder="Nguồn (vd: Cambridge 17 Test 3 Passage 2)" />
+  <select id="taskType">
+    <option value="Reading">Reading</option>
+    <option value="Listening">Listening</option>
+    <option value="Writing">Writing</option>
+    <option value="Speaking">Speaking</option>
+  </select>
+  <input id="maxWords" type="number" value="15" min="3" max="30" style="width:80px;" title="Số từ tối đa AI gợi ý" />
+</div>
+
+<div class="btn-row">
+  <button id="analyzeBtn" onclick="analyze()">Phân tích</button>
+  <span id="loading" style="display:none;"><span class="spinner"></span>Đang phân tích...</span>
+</div>
+
+<hr />
+
+<div id="results" style="display:none;">
+  <div class="select-all-row">
+    <input type="checkbox" id="selectAll" checked onchange="toggleAll()" />
+    <label for="selectAll">Chọn tất cả (<span id="count">0</span> từ)</label>
+  </div>
+  <div id="wordList"></div>
+  <div class="btn-row">
+    <button class="btn-green" id="importBtn" onclick="importSelected()">Import vào Notion</button>
+    <span id="importStatus" style="display:none;"></span>
+  </div>
+</div>
+
+<div id="status"></div>
+
+<script>
+const API = "http://127.0.0.1:8000";
+let suggestions = [];
+
+function setStatus(msg, type) {
+  const el = document.getElementById("status");
+  el.textContent = msg;
+  el.className = "status-" + type;
+}
+
+async function analyze() {
+  const passage = document.getElementById("passage").value.trim();
+  if (!passage) { setStatus("Hãy dán passage trước!", "err"); return; }
+
+  const btn = document.getElementById("analyzeBtn");
+  const loading = document.getElementById("loading");
+  btn.disabled = true;
+  loading.style.display = "inline";
+  setStatus("Đang gửi đến Gemini...", "info");
+
+  try {
+    const resp = await fetch(API + "/suggest-words", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        passage,
+        max_words: parseInt(document.getElementById("maxWords").value) || 15
+      })
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    suggestions = data.suggestions || [];
+    renderSuggestions(suggestions, data.duplicates_skipped || 0);
+    setStatus(`Tìm thấy ${suggestions.length} từ` +
+      (data.duplicates_skipped ? ` (bỏ qua ${data.duplicates_skipped} trùng)` : ""), "ok");
+  } catch (e) {
+    setStatus("Lỗi: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    loading.style.display = "none";
+  }
+}
+
+function renderSuggestions(words, dupSkipped) {
+  const container = document.getElementById("wordList");
+  const results = document.getElementById("results");
+  if (!words.length) { results.style.display = "none"; return; }
+
+  container.innerHTML = words.map((w, i) => `
+    <div class="word-card">
+      <div class="word-header">
+        <input type="checkbox" data-idx="${i}" checked class="word-cb" />
+        <span class="word-text">${esc(w.word)}</span>
+        ${w.band_level ? `<span class="badge badge-band">Band ${esc(w.band_level)}</span>` : ""}
+        ${w.suggested_type ? `<span class="badge badge-type">${esc(w.suggested_type)}</span>` : ""}
+      </div>
+      ${w.context_sentence ? `<div class="word-context">"${esc(w.context_sentence)}"</div>` : ""}
+      ${w.reason ? `<div class="word-reason">${esc(w.reason)}</div>` : ""}
+    </div>
+  `).join("");
+
+  document.getElementById("count").textContent = words.length;
+  document.getElementById("selectAll").checked = true;
+  results.style.display = "block";
+}
+
+function toggleAll() {
+  const checked = document.getElementById("selectAll").checked;
+  document.querySelectorAll(".word-cb").forEach(cb => cb.checked = checked);
+}
+
+async function importSelected() {
+  const checked = [...document.querySelectorAll(".word-cb:checked")].map(
+    cb => suggestions[parseInt(cb.dataset.idx)]
+  );
+  if (!checked.length) { setStatus("Chọn ít nhất 1 từ!", "err"); return; }
+
+  const source = document.getElementById("source").value.trim();
+  const taskType = document.getElementById("taskType").value;
+
+  const btn = document.getElementById("importBtn");
+  const importStatus = document.getElementById("importStatus");
+  btn.disabled = true;
+  importStatus.style.display = "inline";
+  importStatus.innerHTML = '<span class="spinner"></span>';
+
+  try {
+    const resp = await fetch(API + "/create-rows", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        words: checked.map(w => ({
+          word: w.word,
+          context_sentence: w.context_sentence || "",
+          source: source,
+          task_type: taskType ? [taskType] : []
+        }))
+      })
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    setStatus(
+      `Import xong: tạo ${data.created} từ` +
+      (data.skipped ? `, bỏ qua ${data.skipped} trùng` : ""),
+      "ok"
+    );
+    // Uncheck imported
+    document.querySelectorAll(".word-cb:checked").forEach(cb => {
+      const idx = parseInt(cb.dataset.idx);
+      if (idx < data.created) cb.checked = false;
+    });
+  } catch (e) {
+    setStatus("Lỗi import: " + e.message, "err");
+  } finally {
+    btn.disabled = false;
+    importStatus.style.display = "none";
+  }
+}
+
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s || "";
+  return d.innerHTML;
+}
+</script>
+</body>
+</html>

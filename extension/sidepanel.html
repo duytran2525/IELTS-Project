@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<link rel="stylesheet" href="styles/sidepanel.css">
+<title>IELTS Vocab Pro</title>
+</head>
+<body>
+
+<div class="app">
+  <div class="header">
+    <h1>IELTS Vocab Pro</h1>
+    <div class="header-actions">
+      <button class="btn-icon" id="btnClear" title="Xóa selection">✕</button>
+      <a href="http://127.0.0.1:8000/docs" target="_blank" class="btn-icon" title="API Docs">?</a>
+    </div>
+  </div>
+
+  <!-- Step 1: Passage -->
+  <section class="section">
+    <label>Passage</label>
+    <div id="passageDisplay" class="passage-box">
+      <span class="muted">Đang tìm passage trên trang...</span>
+    </div>
+    <div class="passage-actions">
+      <button class="btn-sm" id="btnDetect">Tìm lại passage</button>
+      <span id="passageLen" class="muted"></span>
+    </div>
+  </section>
+
+  <!-- Step 2: Selected Words -->
+  <section class="section" id="selectedSection" style="display:none;">
+    <label>Từ đã chọn trên trang (<span id="selCount">0</span>)</label>
+    <div id="selectedWords" class="word-chips"></div>
+  </section>
+
+  <!-- Step 3: AI Analysis -->
+  <section class="section">
+    <div class="analyze-row">
+      <input id="maxWords" type="number" value="15" min="3" max="30" class="input-sm" title="Số từ gợi ý" />
+      <button id="btnAnalyze">Phân tích AI</button>
+    </div>
+    <span id="analyzeStatus" class="muted"></span>
+  </section>
+
+  <!-- Step 4: Import -->
+  <section class="section" id="importSection" style="display:none;">
+    <div class="import-row">
+      <input id="source" placeholder="Nguồn (vd: Cam17 Test3 P2)" />
+      <select id="taskType">
+        <option value="Reading">Reading</option>
+        <option value="Listening">Listening</option>
+        <option value="Writing">Writing</option>
+        <option value="Speaking">Speaking</option>
+      </select>
+    </div>
+  </section>
+
+  <!-- Results -->
+  <section class="section" id="resultsSection" style="display:none;">
+    <div class="select-all-row">
+      <input type="checkbox" id="selectAll" checked onchange="toggleAll()" />
+      <label for="selectAll">Chọn tất cả (<span id="totalWords">0</span> từ)</label>
+    </div>
+    <div id="wordList"></div>
+    <button class="btn-green" id="btnImport">Import vào Notion</button>
+    <div id="importStatus" class="muted" style="margin-top:8px;"></div>
+  </section>
+</div>
+
+<script src="sidepanel.js"></script>
+</body>
+</html>

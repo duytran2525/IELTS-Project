@@ -13,6 +13,7 @@ import requests as http_requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 load_dotenv()
@@ -101,6 +102,11 @@ _pipeline_lock = threading.Lock()
 # ==========================================
 # Endpoints
 # ==========================================
+@app.get("/", response_class=FileResponse)
+def index():
+    return FileResponse(str(PROJECT_DIR / "static" / "index.html"), media_type="text/html")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}

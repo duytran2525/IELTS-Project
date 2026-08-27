@@ -1,0 +1,10 @@
+.vocab-highlight {
+  background: #fbbf2450 !important;
+  border-bottom: 2px solid #fbbf24 !important;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.vocab-highlight:hover {
+  background: #fbbf2480 !important;
+}
