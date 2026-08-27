@@ -390,24 +390,49 @@ function startPipelinePolling(btn) {
       const resp = await fetch(API + "/pipeline-status");
       const data = await resp.json();
       const progressEl = document.getElementById("pipelineProgress");
+      const bar = document.getElementById("pipelineBar");
+      const barFill = document.getElementById("pipelineBarFill");
 
       if (data.running) {
         progressEl.textContent = data.progress || "Đang chạy...";
         progressEl.className = "muted";
+        if (data.total_batches && data.total_batches > 0) {
+          bar.style.display = "block";
+          const pct = Math.round(
+            ((data.current_batch - 1 + (data.total ? data.done / data.total : 0)) /
+              data.total_batches) *
+              100
+          );
+          barFill.style.width = Math.min(100, pct) + "%";
+          const batchLabel =
+            data.batch_words && data.batch_words.length
+              ? ` • Đang xử lý: ${data.batch_words.join(", ")}`
+              : "";
+          progressEl.textContent =
+            `Batch ${data.current_batch || 1}/${data.total_batches}` +
+            (data.done + data.errors
+              ? ` • ${data.done} xong / ${data.errors} lỗi`
+              : "") +
+            batchLabel;
+        }
       } else {
         clearInterval(pipelinePolling);
         pipelinePolling = null;
         if (btn) btn.disabled = false;
+        bar.style.display = "none";
+        barFill.style.width = "0";
         if (data.last_result) {
           const r = data.last_result;
           if (r.error) {
             setStatus("pipelineStatus", `Lỗi: ${r.error}`, "err");
-          } else {
+          } else if (r.done !== undefined) {
             setStatus(
               "pipelineStatus",
-              `Hoàn thành: ${r.done || 0} thành công, ${r.errors || 0} lỗi`,
+              `Hoàn thành: ${r.done} thành công, ${r.errors || 0} lỗi`,
               "ok"
             );
+          } else {
+            setStatus("pipelineStatus", "Hoàn thành", "ok");
           }
         } else {
           setStatus("pipelineStatus", "Hoàn thành", "ok");

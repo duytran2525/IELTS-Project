@@ -106,7 +106,10 @@
       <span class="muted">x từ cần dịch / batch</span>
     </div>
     <div id="pipelineStatus" class="muted" style="margin-top:6px;"></div>
-    <div id="pipelineProgress" class="muted"></div>
+    <div id="pipelineBar" style="display:none;margin-top:6px;height:8px;background:var(--border);border-radius:4px;overflow:hidden;">
+      <div id="pipelineBarFill" style="height:100%;width:0;background:var(--accent);transition:width .3s;"></div>
+    </div>
+    <div id="pipelineProgress" class="muted" style="margin-top:4px;"></div>
   </section>
 </div>
 

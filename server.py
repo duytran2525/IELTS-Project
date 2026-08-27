@@ -131,8 +131,27 @@ _pipeline_state = {
     "running": False,
     "last_result": None,
     "progress": "",
+    "mode": "",
+    "total": 0,
+    "done": 0,
+    "errors": 0,
+    "current_batch": 0,
+    "total_batches": 0,
+    "batch_words": [],
 }
 _pipeline_lock = threading.Lock()
+
+
+def _reset_progress(mode, total, batch_size):
+    _pipeline_state["mode"] = mode
+    _pipeline_state["total"] = total
+    _pipeline_state["done"] = 0
+    _pipeline_state["errors"] = 0
+    _pipeline_state["current_batch"] = 0
+    _pipeline_state["total_batches"] = (
+        (total + batch_size - 1) // batch_size if total else 0
+    )
+    _pipeline_state["batch_words"] = []
 
 # ==========================================
 # Endpoints
@@ -419,6 +438,7 @@ def run_pipeline(req: PipelineRequest):
                 if done_ids:
                     items = [it for it in items if it["page_id"] not in done_ids]
                 items = items[: req.limit] if req.limit else items
+                _reset_progress("generate", len(items), BATCH_SIZE)
                 _pipeline_state["progress"] = f"Tim thay {len(items)} tu trong"
                 if not items:
                     _pipeline_state["last_result"] = {"done": 0, "errors": 0}
@@ -427,9 +447,19 @@ def run_pipeline(req: PipelineRequest):
                 done, errors = 0, 0
                 for i in range(0, len(items), BATCH_SIZE):
                     batch = items[i : i + BATCH_SIZE]
+                    _pipeline_state["current_batch"] = i // BATCH_SIZE + 1
+                    _pipeline_state["batch_words"] = [
+                        it["word"] for it in batch
+                    ]
+                    _pipeline_state["progress"] = (
+                        f"Batch {_pipeline_state['current_batch']}/"
+                        f"{_pipeline_state['total_batches']}: "
+                        f"{_pipeline_state['batch_words']}"
+                    )
                     raw = ask_gemini_for_batch_vocab(batch)
                     if not raw:
                         errors += len(batch)
+                        _pipeline_state["errors"] = errors
                         continue
                     audited = audit_and_fix_vocab_batch(raw)
                     final = final_recheck_vocab_batch(audited)
@@ -448,10 +478,13 @@ def run_pipeline(req: PipelineRequest):
                                 _ns["update_notion_page"](item["page_id"], matched)
                                 save_checkpoint("generate", item["page_id"])
                                 done += 1
+                                _pipeline_state["done"] = done
                             except Exception:
                                 errors += 1
+                                _pipeline_state["errors"] = errors
                         else:
                             errors += 1
+                            _pipeline_state["errors"] = errors
                         time.sleep(0.5)
                     time.sleep(15)
                 if errors == 0:
@@ -473,6 +506,7 @@ def run_pipeline(req: PipelineRequest):
                 if done_ids:
                     items = [it for it in items if it["page_id"] not in done_ids]
                 items = items[: req.limit] if req.limit else items
+                _reset_progress("translate", len(items), batch_size)
                 _pipeline_state["progress"] = (
                     f"Tim thay {len(items)} tu trong nghia, batch {batch_size}"
                     + (f" (bo qua {len(done_ids)} da xu ly)" if done_ids else "")
@@ -484,13 +518,17 @@ def run_pipeline(req: PipelineRequest):
                 done, errors = 0, 0
                 for i in range(0, len(items), batch_size):
                     batch = items[i : i + batch_size]
+                    _pipeline_state["current_batch"] = i // batch_size + 1
+                    _pipeline_state["batch_words"] = [it["word"] for it in batch]
                     _pipeline_state["progress"] = (
-                        f"Dang dich batch {i // batch_size + 1} "
-                        f"({[it['word'] for it in batch]})..."
+                        f"Dang dich batch {_pipeline_state['current_batch']}/"
+                        f"{_pipeline_state['total_batches']}: "
+                        f"{_pipeline_state['batch_words']}"
                     )
                     raw = ask_gemini_for_batch_vocab(batch)
                     if not raw:
                         errors += len(batch)
+                        _pipeline_state["errors"] = errors
                         continue
                     audited = audit_and_fix_vocab_batch(raw)
                     final = final_recheck_vocab_batch(audited)
@@ -509,10 +547,13 @@ def run_pipeline(req: PipelineRequest):
                                 _ns["update_notion_page"](item["page_id"], matched)
                                 save_checkpoint("translate", item["page_id"])
                                 done += 1
+                                _pipeline_state["done"] = done
                             except Exception:
                                 errors += 1
+                                _pipeline_state["errors"] = errors
                         else:
                             errors += 1
+                            _pipeline_state["errors"] = errors
                         time.sleep(0.5)
                     time.sleep(15)
                 if errors == 0:
