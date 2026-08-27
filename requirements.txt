@@ -3,3 +3,6 @@ pydantic
 requests
 python-dotenv
 ipykernel
+fastapi
+uvicorn[standard]
+python-multipart

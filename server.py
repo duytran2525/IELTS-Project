@@ -1,0 +1,358 @@
+"""IELTS Vocab Pro — Local API Server
+Chay: python server.py  hoac  uvicorn server:app --reload
+"""
+import json
+import pathlib
+import re
+import sys
+import io
+import threading
+import time
+
+import requests as http_requests
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+load_dotenv()
+
+# ==========================================
+# Load notebook functions (config + main)
+# ==========================================
+PROJECT_DIR = pathlib.Path(__file__).parent
+NB_PATH = PROJECT_DIR / "Vocab Pro.ipynb"
+PROMPT_FILE = PROJECT_DIR / "prompts" / "extract_words.md"
+
+_ns: dict = {}
+for _idx in (0, 3):
+    _src = "".join(
+        json.loads(NB_PATH.read_text(encoding="utf-8"))["cells"][_idx]["source"]
+    )
+    _code = compile(_src, f"<cell{_idx}>", "exec")
+    _stdout_bak = sys.stdout
+    sys.stdout = io.StringIO()
+    try:
+        exec(_code, _ns)
+    finally:
+        sys.stdout = _stdout_bak
+
+# Pull out what we need
+get_vocab_words = _ns["get_vocab_words"]
+notion_request = _ns["notion_request"]
+ask_gemini_for_batch_vocab = _ns["ask_gemini_for_batch_vocab"]
+audit_and_fix_vocab_batch = _ns["audit_and_fix_vocab_batch"]
+final_recheck_vocab_batch = _ns["final_recheck_vocab_batch"]
+run_confusable_scanner_pipeline = _ns["run_confusable_scanner_pipeline"]
+client = _ns["client"]
+DATABASE_ID = _ns["DATABASE_ID"]
+CONFUSABLE_DATABASE_ID = _ns["CONFUSABLE_DATABASE_ID"]
+HEADERS = _ns["HEADERS"]
+BATCH_SIZE = _ns["BATCH_SIZE"]
+
+# ==========================================
+# FastAPI App
+# ==========================================
+app = FastAPI(title="IELTS Vocab Pro API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ==========================================
+# Request / Response Models
+# ==========================================
+class SuggestRequest(BaseModel):
+    passage: str
+    max_words: int = 15
+
+class SuggestedWord(BaseModel):
+    word: str
+    context_sentence: str = ""
+    suggested_type: str = ""
+    band_level: str = ""
+    reason: str = ""
+
+class CreateRowRequest(BaseModel):
+    word: str
+    context_sentence: str = ""
+    source: str = ""
+    task_type: list[str] = Field(default_factory=list)
+
+class CreateRowsRequest(BaseModel):
+    words: list[CreateRowRequest]
+
+class PipelineRequest(BaseModel):
+    mode: str = "generate"
+    limit: int | None = None
+
+# ==========================================
+# Pipeline state
+# ==========================================
+_pipeline_state = {
+    "running": False,
+    "last_result": None,
+    "progress": "",
+}
+_pipeline_lock = threading.Lock()
+
+# ==========================================
+# Endpoints
+# ==========================================
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/status")
+def status():
+    items = get_vocab_words(fetch_type="all")
+    linked = [it for it in items if it.get("existing_relations")]
+    return {
+        "vocab_count": len(items),
+        "linked_count": len(linked),
+        "pipeline_running": _pipeline_state["running"],
+        "last_result": _pipeline_state["last_result"],
+    }
+
+
+@app.post("/suggest-words")
+def suggest_words(req: SuggestRequest):
+    if not req.passage.strip():
+        raise HTTPException(400, "Passage trong")
+
+    prompt_tpl = PROMPT_FILE.read_text(encoding="utf-8")
+    prompt = prompt_tpl.replace("{passage}", req.passage).replace(
+        "{max_words}", str(req.max_words)
+    )
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.6-flash",
+            contents=prompt,
+        )
+    except Exception as e:
+        raise HTTPException(502, f"Gemini loi: {e}")
+
+    raw = response.text or ""
+    # Try to extract JSON array from response
+    m = re.search(r"\[.*\]", raw, re.DOTALL)
+    if not m:
+        raise HTTPException(502, f"Gemini khong tra ve JSON: {raw[:300]}")
+
+    try:
+        suggestions = json.loads(m.group(0))
+    except json.JSONDecodeError as e:
+        raise HTTPException(502, f"JSON khong hop le: {e}")
+
+    # Dedup against existing vocab
+    existing_words = {
+        it["word"].strip().lower()
+        for it in get_vocab_words(fetch_type="all")
+    }
+    results = []
+    duplicates = 0
+    for s in suggestions:
+        w = s.get("word", "").strip()
+        if w.lower() in existing_words:
+            duplicates += 1
+        else:
+            results.append(SuggestedWord(**{
+                k: s.get(k, "")
+                for k in SuggestedWord.model_fields
+            }))
+
+    return {
+        "suggestions": results,
+        "duplicates_skipped": duplicates,
+    }
+
+
+@app.post("/create-rows")
+def create_rows(req: CreateRowsRequest):
+    existing_words = {
+        it["word"].strip().lower()
+        for it in get_vocab_words(fetch_type="all")
+    }
+
+    created = 0
+    skipped = 0
+    created_ids = []
+
+    for entry in req.words:
+        if entry.word.strip().lower() in existing_words:
+            skipped += 1
+            continue
+
+        props = {
+            "Word / Phrase": {"title": [{"text": {"content": entry.word}}]},
+        }
+        if entry.context_sentence:
+            props["Context (Original Sentence)"] = {
+                "rich_text": [{"text": {"content": entry.context_sentence[:2000]}}]
+            }
+        if entry.source:
+            props["Source"] = {
+                "rich_text": [{"text": {"content": entry.source[:2000]}}]
+            }
+        if entry.task_type:
+            props["Task Type"] = {
+                "multi_select": [{"name": t} for t in entry.task_type]
+            }
+
+        resp = notion_request(
+            "POST",
+            "https://api.notion.com/v1/pages",
+            json={"parent": {"database_id": DATABASE_ID}, "properties": props},
+        )
+
+        if resp.status_code == 200:
+            page_id = resp.json().get("id")
+            created_ids.append(page_id)
+            existing_words.add(entry.word.strip().lower())
+            created += 1
+        else:
+            skipped += 1
+        time.sleep(0.35)
+
+    return {"created": created, "skipped": skipped, "created_ids": created_ids}
+
+
+@app.post("/run-pipeline")
+def run_pipeline(req: PipelineRequest):
+    with _pipeline_lock:
+        if _pipeline_state["running"]:
+            raise HTTPException(409, "Pipeline dang chay")
+        _pipeline_state["running"] = True
+        _pipeline_state["progress"] = f"Dang chay {req.mode}..."
+
+    def _run():
+        try:
+            if req.mode == "generate":
+                items = get_vocab_words(fetch_type="empty_only")
+                items = items[: req.limit] if req.limit else items
+                _pipeline_state["progress"] = f"Tim thay {len(items)} tu trong"
+                if not items:
+                    _pipeline_state["last_result"] = {"done": 0, "errors": 0}
+                    return
+
+                done, errors = 0, 0
+                for i in range(0, len(items), BATCH_SIZE):
+                    batch = items[i : i + BATCH_SIZE]
+                    raw = ask_gemini_for_batch_vocab(batch)
+                    if not raw:
+                        errors += len(batch)
+                        continue
+                    audited = audit_and_fix_vocab_batch(raw)
+                    final = final_recheck_vocab_batch(audited)
+                    for item in batch:
+                        matched = next(
+                            (
+                                r
+                                for r in final
+                                if r.get("word", "").strip().lower()
+                                == item["word"].strip().lower()
+                            ),
+                            None,
+                        )
+                        if matched:
+                            try:
+                                _ns["update_notion_page"](item["page_id"], matched)
+                                done += 1
+                            except Exception:
+                                errors += 1
+                        else:
+                            errors += 1
+                        time.sleep(0.5)
+                    time.sleep(15)
+                _pipeline_state["last_result"] = {"done": done, "errors": errors}
+
+            elif req.mode == "confusable":
+                run_confusable_scanner_pipeline()
+                _pipeline_state["last_result"] = {"status": "done"}
+
+            elif req.mode in ("audit", "recheck"):
+                is_audit = req.mode == "audit"
+                items = get_vocab_words(fetch_type="filled_only")
+                items = items[: req.limit] if req.limit else items
+                _pipeline_state["progress"] = f"Tim thay {len(items)} tu filled"
+                done, errors = 0, 0
+                for i in range(0, len(items), BATCH_SIZE):
+                    batch = items[i : i + BATCH_SIZE]
+                    raw_data = [it["data"] for it in batch]
+                    if is_audit:
+                        raw_data = audit_and_fix_vocab_batch(raw_data)
+                    final = final_recheck_vocab_batch(raw_data)
+                    for item in batch:
+                        matched = next(
+                            (
+                                r
+                                for r in final
+                                if r.get("word", "").strip().lower()
+                                == item["word"].strip().lower()
+                            ),
+                            None,
+                        )
+                        if matched:
+                            try:
+                                _ns["update_notion_page"](item["page_id"], matched)
+                                done += 1
+                            except Exception:
+                                errors += 1
+                        else:
+                            errors += 1
+                        time.sleep(0.5)
+                    time.sleep(15)
+                _pipeline_state["last_result"] = {"done": done, "errors": errors}
+
+            else:
+                raise ValueError(f"Mode khong ho tro: {req.mode}")
+
+        except Exception as e:
+            _pipeline_state["last_result"] = {"error": str(e)}
+        finally:
+            _pipeline_state["running"] = False
+            _pipeline_state["progress"] = ""
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    return {"status": "started", "mode": req.mode}
+
+
+@app.get("/pipeline-status")
+def pipeline_status():
+    return _pipeline_state
+
+
+@app.get("/vocab-list")
+def vocab_list():
+    return {"words": get_vocab_words(fetch_type="all")}
+
+
+@app.get("/confusable-db")
+def confusable_db():
+    resp = notion_request(
+        "POST",
+        f"https://api.notion.com/v1/databases/{CONFUSABLE_DATABASE_ID}/query",
+        json={"page_size": 100},
+    )
+    pages = resp.json().get("results", [])
+    groups = []
+    for p in pages:
+        props = p["properties"]
+        pair = props.get("Pair Name", {}).get("title", [])
+        groups.append({
+            "name": pair[0]["plain_text"] if pair else "",
+            "type": props.get("Confusable Type", {}).get("select", {}).get("name", ""),
+        })
+    return {"groups": groups, "total": len(groups)}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    print("🚀 IELTS Vocab Pro API khoi dong tai http://127.0.0.1:8000")
+    print("   Docs: http://127.0.0.1:8000/docs")
+    uvicorn.run(app, host="127.0.0.1", port=8000)
