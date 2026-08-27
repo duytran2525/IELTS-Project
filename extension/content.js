@@ -23,32 +23,42 @@
       // fall back to heuristic below
     }
 
-    // 2) Heuristic: largest paragraph block
-    const paragraphs = [...document.querySelectorAll("p, div.text, article p, .content p, .passage")];
-    if (paragraphs.length === 0) return "";
+    // 2) Heuristic: find the richest container block of real reading text.
+    //    Avoid question/UI sections, and merge consecutive <p> children instead
+    //    of grabbing a single longest paragraph.
+    const QUESTION_RE = /question|read the text below|answer|test taker|ielts|instructions/i;
 
-    // Score by text length, prefer containers with multiple paragraphs
+    function cleanText(t) {
+      return (t || "").replace(/\s+/g, " ").trim();
+    }
+
+    // Collect containers that hold at least 2 paragraph children.
+    const containers = [...document.querySelectorAll("div, section, article, main")];
     let bestText = "";
-    let bestScore = 0;
+    let bestScore = -1;
 
-    for (const el of paragraphs) {
-      const text = el.innerText || "";
-      const score = text.length * (text.split(/\s+/).length > 20 ? 1.5 : 1);
+    for (const el of containers) {
+      const directP = [...el.querySelectorAll(":scope > p")];
+      let fullText = cleanText(el.innerText);
+      let bodyText = cleanText(directP.map((p) => p.innerText).join(" ")); // text from direct <p>
+
+      // Discard hollow wrappers (no text of their own past direct <p>).
+      if (directP.length === 0 || bodyText.length < 100) continue;
+
+      let score = bodyText.length;
+      if (directP.length >= 2) score += bodyText.length * 2;   // multi-paragraph block => strong
+      if (directP.length >= 5) score += bodyText.length;        // many paragraphs => even stronger
+
+      // Penalize UI/question sections.
+      if (QUESTION_RE.test(bodyText)) score -= bodyText.length * 1.5;
+
       if (score > bestScore) {
         bestScore = score;
-        bestText = text;
+        bestText = bodyText;
       }
     }
 
-    // If passage is too short, try combining siblings
-    if (bestText.length < 200 && paragraphs.length > 1) {
-      const parent = paragraphs[0].parentElement;
-      if (parent) {
-        bestText = parent.innerText || bestText;
-      }
-    }
-
-    return bestText.trim();
+    return bestText;
   }
 
   // === Word Selection (double-click) ===
@@ -177,12 +187,24 @@
     }
   });
 
-  // Auto-detect passage on load
-  const passage = detectPassage();
-  if (passage.length > 50) {
-    chrome.runtime.sendMessage({
-      type: "PASSAGE_DETECTED",
-      passage,
-    });
+  // Auto-detect passage on load (and re-detect as SPA content renders)
+  let detectedOnce = false;
+  function tryAutoDetect(force) {
+    const passage = detectPassage();
+    if (passage.length > 50 && (!detectedOnce || force)) {
+      detectedOnce = true;
+      chrome.runtime.sendMessage({ type: "PASSAGE_DETECTED", passage });
+    }
+    return passage.length > 50;
+  }
+
+  const initial = tryAutoDetect(false);
+
+  // SPA: passage may appear after initial load — watch DOM changes.
+  if (!initial && typeof MutationObserver === "function" && document.body) {
+    const observer = new MutationObserver(() => tryAutoDetect(false));
+    observer.observe(document.body, { childList: true, subtree: true });
+    // Stop after content is found (or after a timeout to avoid leaking).
+    setTimeout(() => observer.disconnect(), 30000);
   }
 })();
