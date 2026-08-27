@@ -50,6 +50,9 @@ final_recheck_vocab_batch = _ns["final_recheck_vocab_batch"]
 run_confusable_scanner_pipeline = _ns["run_confusable_scanner_pipeline"]
 run_confusable_merge_pipeline = _ns["run_confusable_merge_pipeline"]
 rotate_api_key = _ns["rotate_api_key"]
+load_checkpoint = _ns["load_checkpoint"]
+save_checkpoint = _ns["save_checkpoint"]
+clear_checkpoint = _ns["clear_checkpoint"]
 client = _ns["client"]
 DATABASE_ID = _ns["DATABASE_ID"]
 CONFUSABLE_DATABASE_ID = _ns["CONFUSABLE_DATABASE_ID"]
@@ -412,6 +415,9 @@ def run_pipeline(req: PipelineRequest):
         try:
             if req.mode == "generate":
                 items = get_vocab_words(fetch_type="empty_only")
+                done_ids = load_checkpoint("generate")
+                if done_ids:
+                    items = [it for it in items if it["page_id"] not in done_ids]
                 items = items[: req.limit] if req.limit else items
                 _pipeline_state["progress"] = f"Tim thay {len(items)} tu trong"
                 if not items:
@@ -440,6 +446,7 @@ def run_pipeline(req: PipelineRequest):
                         if matched:
                             try:
                                 _ns["update_notion_page"](item["page_id"], matched)
+                                save_checkpoint("generate", item["page_id"])
                                 done += 1
                             except Exception:
                                 errors += 1
@@ -447,6 +454,8 @@ def run_pipeline(req: PipelineRequest):
                             errors += 1
                         time.sleep(0.5)
                     time.sleep(15)
+                if errors == 0:
+                    clear_checkpoint("generate")
                 _pipeline_state["last_result"] = {"done": done, "errors": errors}
 
             elif req.mode == "confusable":
@@ -460,9 +469,13 @@ def run_pipeline(req: PipelineRequest):
             elif req.mode == "translate":
                 batch_size = req.batch_size or BATCH_SIZE
                 items = get_vocab_words(fetch_type="empty_only")
+                done_ids = load_checkpoint("translate")
+                if done_ids:
+                    items = [it for it in items if it["page_id"] not in done_ids]
                 items = items[: req.limit] if req.limit else items
                 _pipeline_state["progress"] = (
                     f"Tim thay {len(items)} tu trong nghia, batch {batch_size}"
+                    + (f" (bo qua {len(done_ids)} da xu ly)" if done_ids else "")
                 )
                 if not items:
                     _pipeline_state["last_result"] = {"done": 0, "errors": 0}
@@ -494,6 +507,7 @@ def run_pipeline(req: PipelineRequest):
                         if matched:
                             try:
                                 _ns["update_notion_page"](item["page_id"], matched)
+                                save_checkpoint("translate", item["page_id"])
                                 done += 1
                             except Exception:
                                 errors += 1
@@ -501,6 +515,8 @@ def run_pipeline(req: PipelineRequest):
                             errors += 1
                         time.sleep(0.5)
                     time.sleep(15)
+                if errors == 0:
+                    clear_checkpoint("translate")
                 _pipeline_state["last_result"] = {"done": done, "errors": errors}
 
             elif req.mode in ("audit", "recheck"):
