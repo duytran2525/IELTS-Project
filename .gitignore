@@ -15,6 +15,7 @@ __pycache__/
 # Runtime artifacts
 pipeline.log
 checkpoint.json
+confusable_snapshot.json
 
 # Extension build
 extension/node_modules/

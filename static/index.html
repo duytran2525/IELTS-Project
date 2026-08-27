@@ -140,6 +140,7 @@
     <button class="btn-outline" onclick="runPipeline('translate', { batch_size: document.getElementById('translateBatchSize').value })">Dịch</button>
     <button class="btn-outline" onclick="runPipeline('confusable')">Scan Pair</button>
     <button class="btn-outline" onclick="runPipeline('merge')">Merge Pair</button>
+    <button class="btn-outline" onclick="undoMerge()">Hoàn tác Merge</button>
     <input id="translateBatchSize" type="number" value="20" min="1" max="50" style="width:70px;padding:8px 6px;" title="Số từ cần dịch mỗi batch" />
   </div>
   <div id="pipelineStatus" class="status-info" style="margin-top:8px;"></div>
@@ -356,6 +357,48 @@ async function translateAll() {
 }
 
 let pipelinePoll = null;
+async function undoMerge() {
+  const statusEl = document.getElementById("pipelineStatus");
+  try {
+    const resp = await fetch(API + "/undo-merge", {
+      method: "POST",
+      headers: authHeaders({"Content-Type": "application/json"})
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    statusEl.textContent = "Đang hoàn tác merge...";
+    statusEl.className = "status-info";
+    if (pipelinePoll) clearInterval(pipelinePoll);
+    pipelinePoll = setInterval(async () => {
+      try {
+        const r = await fetch(API + "/pipeline-status");
+        const d = await r.json();
+        if (d.running) {
+          statusEl.textContent = `Đang hoàn tác: ${d.progress || "..."}`;
+        } else {
+          clearInterval(pipelinePoll);
+          pipelinePoll = null;
+          if (d.last_result?.error) {
+            statusEl.textContent = `Lỗi: ${d.last_result.error}`;
+            statusEl.className = "status-err";
+          } else if (d.last_result?.restored_sets !== undefined) {
+            statusEl.textContent = `Hoàn tác xong: ${d.last_result.restored_sets} nhóm / ${d.last_result.restored_words} từ khôi phục`;
+            statusEl.className = "status-ok";
+          } else {
+            statusEl.textContent = `Hoàn thành`;
+            statusEl.className = "status-ok";
+          }
+        }
+      } catch {}
+    }, 3000);
+  } catch (e) {
+    statusEl.textContent = `Lỗi: ${e.message}`;
+    statusEl.className = "status-err";
+  }
+}
+
 async function runPipeline(mode, params) {
   const statusEl = document.getElementById("pipelineStatus");
   try {

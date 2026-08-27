@@ -514,6 +514,104 @@ def _auto_translate_worker(batch_size):
         _pipeline_state["progress"] = ""
 
 
+# ==========================================
+# Undo confusable merge (2.4) — snapshot-based, no notebook edits
+# ==========================================
+SNAPSHOT_FILE = PROJECT_DIR / "confusable_snapshot.json"
+
+
+def _snapshot_confusable():
+    """Before running the destructive merge, capture every confusable set and its
+    'Words Involved' relations so we can restore them if the user wants to undo."""
+    url = f"https://api.notion.com/v1/databases/{CONFUSABLE_DATABASE_ID}/query"
+    has_more = True
+    cursor = None
+    sets = {}
+    while has_more:
+        payload = {"start_cursor": cursor} if cursor else {}
+        r = notion_request("POST", url, json=payload)
+        if r.status_code != 200:
+            break
+        data = r.json()
+        for page in data.get("results", []):
+            pid = page["id"]
+            rels = [
+                rel["id"]
+                for rel in page["properties"].get("Words Involved", {}).get("relation", [])
+            ]
+            sets[pid] = rels
+        has_more = data.get("has_more", False)
+        cursor = data.get("next_cursor", None)
+    with open(SNAPSHOT_FILE, "w", encoding="utf-8") as f:
+        json.dump({"timestamp": time.time(), "sets": sets}, f, ensure_ascii=False, indent=2)
+    return sets
+
+
+def _undo_merge():
+    if not SNAPSHOT_FILE.exists():
+        return {"error": "Khong co snapshot de hoan tac. Hay chay Merge truoc."}
+    with open(SNAPSHOT_FILE, "r", encoding="utf-8") as f:
+        snap = json.load(f)
+    sets = snap.get("sets", {})  # set_id -> [vocab_ids]
+
+    if not sets:
+        return {"error": "Snapshot trong."}
+
+    # 1) un-archive all previously-archived sets
+    for sid in sets.keys():
+        notion_request(
+            "PATCH",
+            f"https://api.notion.com/v1/pages/{sid}",
+            json={"archived": False},
+        )
+        time.sleep(0.25)
+
+    # 2) rebuild word -> its set_ids (from snapshot)
+    word_sets = {}
+    for sid, vocabs in sets.items():
+        for v in vocabs:
+            word_sets.setdefault(v, set()).add(sid)
+
+    # 3) restore each word's Confusable Pairs relation to the snapshot state
+    for v_id, set_ids in word_sets.items():
+        payload = {
+            "properties": {
+                "⚠️ Confusable Pairs": {
+                    "relation": [{"id": s} for s in sorted(set_ids)]
+                }
+            }
+        }
+        notion_request("PATCH", f"https://api.notion.com/v1/pages/{v_id}", json=payload)
+        time.sleep(0.3)
+
+    return {
+        "restored_sets": len(sets),
+        "restored_words": len(word_sets),
+        "message": "Hoan tac merge thanh cong.",
+    }
+
+
+@app.post("/undo-merge", dependencies=[Depends(require_auth)])
+def undo_merge():
+    with _pipeline_lock:
+        if _pipeline_state["running"]:
+            raise HTTPException(409, "Pipeline dang chay")
+
+    def _worker():
+        _pipeline_state["running"] = True
+        _pipeline_state["progress"] = "Dang hoan tac merge..."
+        try:
+            _pipeline_state["last_result"] = _undo_merge()
+        except Exception as e:
+            _pipeline_state["last_result"] = {"error": str(e)}
+        finally:
+            _pipeline_state["running"] = False
+            _pipeline_state["progress"] = ""
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"status": "started", "mode": "undo-merge"}
+
+
 @app.post("/run-pipeline", dependencies=[Depends(require_auth)])
 def run_pipeline(req: PipelineRequest):
     with _pipeline_lock:
@@ -588,6 +686,7 @@ def run_pipeline(req: PipelineRequest):
                 _pipeline_state["last_result"] = {"status": "done"}
 
             elif req.mode == "merge":
+                _snapshot_confusable()
                 run_confusable_merge_pipeline()
                 _pipeline_state["last_result"] = {"status": "done"}
 

@@ -129,6 +129,7 @@ document.getElementById("btnTranslateUntranslated").addEventListener("click", ()
 );
 document.getElementById("btnScanPair").addEventListener("click", () => runPipeline("confusable"));
 document.getElementById("btnMergePair").addEventListener("click", () => runPipeline("merge"));
+document.getElementById("btnUndoMerge").addEventListener("click", () => undoMerge());
 
 // === Analyze ===
 
@@ -363,6 +364,27 @@ async function importSelected() {
 }
 
 // === Pipeline ===
+
+async function undoMerge() {
+  const btn = document.getElementById("btnUndoMerge");
+  const statusEl = document.getElementById("pipelineStatus");
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await fetch(API + "/undo-merge", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    setStatus("pipelineStatus", "Đang hoàn tác merge...", "info");
+    startPipelinePolling(btn);
+  } catch (e) {
+    setStatus("pipelineStatus", `Lỗi: ${e.message}`, "err");
+    if (btn) btn.disabled = false;
+  }
+}
 
 async function runPipeline(mode, params = {}) {
   const btn = document.getElementById(`btn${mode.charAt(0).toUpperCase() + mode.slice(1)}`);
