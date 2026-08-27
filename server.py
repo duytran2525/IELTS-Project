@@ -45,6 +45,7 @@ ask_gemini_for_batch_vocab = _ns["ask_gemini_for_batch_vocab"]
 audit_and_fix_vocab_batch = _ns["audit_and_fix_vocab_batch"]
 final_recheck_vocab_batch = _ns["final_recheck_vocab_batch"]
 run_confusable_scanner_pipeline = _ns["run_confusable_scanner_pipeline"]
+run_confusable_merge_pipeline = _ns["run_confusable_merge_pipeline"]
 client = _ns["client"]
 DATABASE_ID = _ns["DATABASE_ID"]
 CONFUSABLE_DATABASE_ID = _ns["CONFUSABLE_DATABASE_ID"]
@@ -97,6 +98,7 @@ class BatchTranslateRequest(BaseModel):
 class PipelineRequest(BaseModel):
     mode: str = "generate"
     limit: int | None = None
+    batch_size: int | None = None
 
 # ==========================================
 # Pipeline state
@@ -326,6 +328,56 @@ def run_pipeline(req: PipelineRequest):
             elif req.mode == "confusable":
                 run_confusable_scanner_pipeline()
                 _pipeline_state["last_result"] = {"status": "done"}
+
+            elif req.mode == "merge":
+                run_confusable_merge_pipeline()
+                _pipeline_state["last_result"] = {"status": "done"}
+
+            elif req.mode == "translate":
+                batch_size = req.batch_size or BATCH_SIZE
+                items = get_vocab_words(fetch_type="empty_only")
+                items = items[: req.limit] if req.limit else items
+                _pipeline_state["progress"] = (
+                    f"Tim thay {len(items)} tu trong nghia, batch {batch_size}"
+                )
+                if not items:
+                    _pipeline_state["last_result"] = {"done": 0, "errors": 0}
+                    return
+
+                done, errors = 0, 0
+                for i in range(0, len(items), batch_size):
+                    batch = items[i : i + batch_size]
+                    _pipeline_state["progress"] = (
+                        f"Dang dich batch {i // batch_size + 1} "
+                        f"({[it['word'] for it in batch]})..."
+                    )
+                    raw = ask_gemini_for_batch_vocab(batch)
+                    if not raw:
+                        errors += len(batch)
+                        continue
+                    audited = audit_and_fix_vocab_batch(raw)
+                    final = final_recheck_vocab_batch(audited)
+                    for item in batch:
+                        matched = next(
+                            (
+                                r
+                                for r in final
+                                if r.get("word", "").strip().lower()
+                                == item["word"].strip().lower()
+                            ),
+                            None,
+                        )
+                        if matched:
+                            try:
+                                _ns["update_notion_page"](item["page_id"], matched)
+                                done += 1
+                            except Exception:
+                                errors += 1
+                        else:
+                            errors += 1
+                        time.sleep(0.5)
+                    time.sleep(15)
+                _pipeline_state["last_result"] = {"done": done, "errors": errors}
 
             elif req.mode in ("audit", "recheck"):
                 is_audit = req.mode == "audit"

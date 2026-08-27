@@ -50,7 +50,30 @@ function renderSelectedWords() {
   }
   section.style.display = "block";
   count.textContent = state.selectedWords.length;
-  container.innerHTML = state.selectedWords.map((w) => `<span class="chip">${esc(w)}</span>`).join("");
+  container.innerHTML = state.selectedWords
+    .map(
+      (w) =>
+        `<span class="chip chip-removable"><span class="chip-text">${esc(w)}</span><button class="chip-x" data-word="${esc(w)}" title="Hủy chọn">&times;</button></span>`
+    )
+    .join("");
+
+  container.querySelectorAll(".chip-x").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const word = btn.dataset.word;
+      removeSelection(word);
+    });
+  });
+}
+
+function removeSelection(word) {
+  state.selectedWords = (state.selectedWords || []).filter((w) => w !== word);
+  // Tell content script to remove highlight + update its own list
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (tabs[0]?.id) {
+      chrome.tabs.sendMessage(tabs[0].id, { type: "REMOVE_WORD", word });
+    }
+  });
+  renderSelectedWords();
 }
 
 // === Event Listeners ===
@@ -70,10 +93,13 @@ document.getElementById("btnClear").addEventListener("click", () => {
 document.getElementById("btnAnalyze").addEventListener("click", analyze);
 document.getElementById("btnImport").addEventListener("click", importSelected);
 document.getElementById("btnTranslateAll").addEventListener("click", translateAll);
-document.getElementById("btnAudit").addEventListener("click", () => runPipeline("audit"));
-document.getElementById("btnRecheck").addEventListener("click", () => runPipeline("recheck"));
-document.getElementById("btnConfusable").addEventListener("click", () => runPipeline("confusable"));
-document.getElementById("btnTranslateUntranslated").addEventListener("click", translateUntranslated);
+document.getElementById("btnTranslateUntranslated").addEventListener("click", () =>
+  runPipeline("translate", {
+    batch_size: parseInt(document.getElementById("translateBatchSize").value) || 20,
+  })
+);
+document.getElementById("btnScanPair").addEventListener("click", () => runPipeline("confusable"));
+document.getElementById("btnMergePair").addEventListener("click", () => runPipeline("merge"));
 
 // === Analyze ===
 
@@ -300,16 +326,17 @@ async function importSelected() {
 
 // === Pipeline ===
 
-async function runPipeline(mode) {
+async function runPipeline(mode, params = {}) {
   const btn = document.getElementById(`btn${mode.charAt(0).toUpperCase() + mode.slice(1)}`);
   const statusEl = document.getElementById("pipelineStatus");
   const progressEl = document.getElementById("pipelineProgress");
 
+  if (btn) btn.disabled = true;
   try {
     const resp = await fetch(API + "/run-pipeline", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode }),
+      body: JSON.stringify({ mode, ...params }),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -317,13 +344,14 @@ async function runPipeline(mode) {
     }
     setStatus("pipelineStatus", `${mode} đã bắt đầu...`, "info");
     progressEl.textContent = "";
-    startPipelinePolling();
+    startPipelinePolling(btn);
   } catch (e) {
     setStatus("pipelineStatus", `Lỗi: ${e.message}`, "err");
+    if (btn) btn.disabled = false;
   }
 }
 
-function startPipelinePolling() {
+function startPipelinePolling(btn) {
   if (pipelinePolling) clearInterval(pipelinePolling);
   pipelinePolling = setInterval(async () => {
     try {
@@ -337,6 +365,7 @@ function startPipelinePolling() {
       } else {
         clearInterval(pipelinePolling);
         pipelinePolling = null;
+        if (btn) btn.disabled = false;
         if (data.last_result) {
           const r = data.last_result;
           if (r.error) {
@@ -357,40 +386,6 @@ function startPipelinePolling() {
       // ignore polling errors
     }
   }, 3000);
-}
-
-// === Translate untranslated in Notion ===
-
-async function translateUntranslated() {
-  const statusEl = document.getElementById("pipelineStatus");
-  const btn = document.getElementById("btnTranslateUntranslated");
-  btn.disabled = true;
-  statusEl.textContent = "Đang tìm và dịch các từ chưa có nghĩa...";
-  statusEl.className = "muted";
-  statusEl.classList.remove("status-ok", "status-err");
-  try {
-    const resp = await fetch(API + "/translate-untranslated", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        batch_size: parseInt(document.getElementById("translateBatchSize").value) || 20,
-      }),
-    });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.detail || `HTTP ${resp.status}`);
-    }
-    const data = await resp.json();
-    statusEl.textContent =
-      data.message ||
-      `Xong: dịch ${data.translated} từ (${data.total_batches || 0} batch), lỗi ${data.failed || 0}`;
-    statusEl.className = "status-ok";
-  } catch (e) {
-    statusEl.textContent = "Lỗi: " + e.message;
-    statusEl.className = "status-err";
-  } finally {
-    btn.disabled = false;
-  }
 }
 
 // === Helpers ===

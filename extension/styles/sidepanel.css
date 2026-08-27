@@ -45,6 +45,10 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .word-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chip { background: #fbbf2420; color: #fbbf24; padding: 3px 8px; border-radius: 12px;
         font-size: 11px; font-weight: 600; border: 1px solid #fbbf2440; }
+.chip-removable { display: inline-flex; align-items: center; gap: 3px; padding: 3px 4px 3px 8px; }
+.chip-x { background: none; border: none; color: #fbbf24; cursor: pointer; font-size: 13px;
+          font-weight: 700; line-height: 1; padding: 0 2px; opacity: 0.5; }
+.chip-x:hover { opacity: 1; color: #ef4444; }
 
 /* Analyze row */
 .analyze-row { display: flex; gap: 8px; align-items: center; }

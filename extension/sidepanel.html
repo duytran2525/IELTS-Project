@@ -33,8 +33,6 @@
     <label>Từ đã chọn trên trang (<span id="selCount">0</span>)</label>
     <div id="selectedWords" class="word-chips"></div>
   </section>
-
-  <!-- Step 3: AI Analysis -->
   <section class="section">
     <label>Phân tích AI</label>
     <div class="analyze-row">
@@ -90,16 +88,15 @@
 
   <!-- Pipeline Controls -->
   <section class="section" id="pipelineSection">
-    <label>Pipeline</label>
+    <label>Thao tác</label>
     <div class="pipeline-row">
-      <button class="btn-sm" id="btnAudit">Audit</button>
-      <button class="btn-sm" id="btnRecheck">Recheck</button>
-      <button class="btn-sm" id="btnConfusable">Confusable</button>
-      <button class="btn-sm" id="btnTranslateUntranslated">Dịch bổ sung</button>
+      <button class="btn-sm" id="btnTranslateUntranslated">Dịch</button>
+      <button class="btn-sm" id="btnScanPair">Scan Pair</button>
+      <button class="btn-sm" id="btnMergePair">Merge Pair</button>
     </div>
     <div class="pipeline-extra">
-      <input id="translateBatchSize" type="number" value="20" min="1" max="50" class="input-sm" title="Số từ mỗi batch khi dịch bổ sung" />
-      <span class="muted">từ / batch</span>
+      <input id="translateBatchSize" type="number" value="20" min="1" max="50" class="input-sm" title="Số từ cần dịch mỗi batch" />
+      <span class="muted">x từ cần dịch / batch</span>
     </div>
     <div id="pipelineStatus" class="muted" style="margin-top:6px;"></div>
     <div id="pipelineProgress" class="muted"></div>

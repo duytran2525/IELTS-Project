@@ -53,9 +53,19 @@
 
   // === Word Selection (double-click) ===
 
+  function updateSelection() {
+    chrome.runtime.sendMessage({
+      type: "WORDS_SELECTED",
+      words: [...selectedWords],
+    });
+  }
+
   document.addEventListener("dblclick", (e) => {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
+
+    // Ignore double-click on our own cancel buttons
+    if (e.target && e.target.closest(".vocab-cancel")) return;
 
     const range = selection.getRangeAt(0);
     const text = selection.toString().trim();
@@ -67,23 +77,77 @@
     if (selectedWords.includes(text)) return;
 
     // Highlight the word
+    let span = null;
     try {
-      const span = document.createElement("span");
+      span = document.createElement("span");
       span.className = "vocab-highlight";
       span.dataset.word = text;
       range.surroundContents(span);
       highlightedElements.push(span);
+      attachCancelButton(span);
     } catch (err) {
       // Range may span multiple elements — skip highlight, still add to list
     }
 
     selectedWords.push(text);
-
-    chrome.runtime.sendMessage({
-      type: "WORDS_SELECTED",
-      words: [...selectedWords],
-    });
+    updateSelection();
   });
+
+  // === Cancel button on hover ===
+
+  function attachCancelButton(span) {
+    let cancel = null;
+
+    const hide = () => {
+      if (cancel) {
+        cancel.remove();
+        cancel = null;
+      }
+    };
+
+    const show = () => {
+      if (cancel) return;
+      cancel = document.createElement("button");
+      cancel.className = "vocab-cancel";
+      cancel.textContent = "✕";
+      cancel.title = "Hủy chọn từ này";
+      cancel.style.position = "absolute";
+      cancel.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeWord(span.dataset.word || span.textContent.trim(), span);
+      });
+      cancel.addEventListener("mouseleave", () => hide());
+      document.body.appendChild(cancel);
+      positionCancel(span, cancel);
+    };
+
+    const reposition = () => positionCancel(span, cancel);
+
+    span.addEventListener("mouseenter", show);
+    span.addEventListener("mouseleave", hide);
+    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
+  }
+
+  function positionCancel(span, cancel) {
+    if (!cancel) return;
+    const rect = span.getBoundingClientRect();
+    cancel.style.left = rect.right + "px";
+    cancel.style.top = rect.top + "px";
+  }
+
+  function removeWord(word, spanElement) {
+    // Unhighlight the span back to plain text
+    if (spanElement && spanElement.parentNode) {
+      spanElement.parentNode.replaceChild(
+        document.createTextNode(spanElement.textContent),
+        spanElement
+      );
+    }
+    highlightedElements = highlightedElements.filter((el) => el !== spanElement);
+    selectedWords = selectedWords.filter((w) => w !== word);
+    updateSelection();
+  }
 
   // === Clear highlights message ===
 
@@ -96,6 +160,12 @@
       });
       highlightedElements = [];
       selectedWords = [];
+    }
+
+    if (msg.type === "REMOVE_WORD") {
+      const word = msg.word;
+      const el = highlightedElements.find((e) => e.dataset.word === word);
+      removeWord(word, el);
     }
 
     if (msg.type === "GET_PASSAGE") {
