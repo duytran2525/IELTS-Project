@@ -2,12 +2,14 @@
 Chay: python server.py  hoac  uvicorn server:app --reload
 """
 import json
+import math
 import pathlib
 import re
 import sys
 import io
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests as http_requests
 from dotenv import load_dotenv
@@ -46,6 +48,7 @@ audit_and_fix_vocab_batch = _ns["audit_and_fix_vocab_batch"]
 final_recheck_vocab_batch = _ns["final_recheck_vocab_batch"]
 run_confusable_scanner_pipeline = _ns["run_confusable_scanner_pipeline"]
 run_confusable_merge_pipeline = _ns["run_confusable_merge_pipeline"]
+rotate_api_key = _ns["rotate_api_key"]
 client = _ns["client"]
 DATABASE_ID = _ns["DATABASE_ID"]
 CONFUSABLE_DATABASE_ID = _ns["CONFUSABLE_DATABASE_ID"]
@@ -135,37 +138,139 @@ def status():
     }
 
 
+TARGET_CHUNK_WORDS = 700
+CONCURRENT_CHUNKS = 3
+
+
+def split_passage_into_chunks(text, target_words=TARGET_CHUNK_WORDS):
+    """Split a long passage into sentence-aligned chunks (never cut mid-sentence,
+    prefer paragraph boundaries) so each chunk stays readable on its own."""
+    text = text.strip()
+    if not text:
+        return []
+    # Split into paragraphs first (by blank line / double newline).
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+
+    sent_end = re.compile(r"(?<=[.!?])\s+(?=[\"'\u201c\u201d]?[A-Z\u00C0-\u024F])|\s*$")
+
+    chunks = []
+    running = ""
+    running_words = 0
+
+    def add(t):
+        nonlocal running, running_words
+        t = t.strip()
+        if not t:
+            return
+        w = len(t.split())
+        if running and running_words + w > target_words and running_words > 0:
+            chunks.append(running)
+            running = ""
+            running_words = 0
+        running = f"{running} {t}".strip()
+        running_words += w
+
+    for para in paragraphs:
+        words = len(para.split())
+        if words <= target_words:
+            add(para)
+        else:
+            # Long paragraph -> split by sentence so we never cut mid-sentence,
+            # keeping pieces of ~target words.
+            pieces = sent_end.split(para)
+            piece = ""
+            pw = 0
+            for s in pieces:
+                sw = len(s.split())
+                if piece and pw + sw > target_words:
+                    add(piece)
+                    piece = ""
+                    pw = 0
+                piece = f"{piece} {s}".strip()
+                pw += sw
+            if piece:
+                add(piece)
+
+    if running:
+        chunks.append(running)
+
+    return chunks
+
+
 @app.post("/suggest-words")
 def suggest_words(req: SuggestRequest):
     if not req.passage.strip():
         raise HTTPException(400, "Passage trong")
 
+    chunks = split_passage_into_chunks(req.passage, TARGET_CHUNK_WORDS)
+    if not chunks:
+        raise HTTPException(400, "Passage khong the tach thanh chunk nao")
+
     prompt_tpl = PROMPT_FILE.read_text(encoding="utf-8")
-    prompt = (
-        prompt_tpl.replace("{passage}", req.passage)
-        .replace("{max_words}", str(req.max_words))
-        .replace("{band_min}", str(req.band_min))
-        .replace("{band_max}", str(req.band_max))
-    )
+    max_per_chunk = max(1, math.ceil(req.max_words / len(chunks)))
 
-    try:
-        response = client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=prompt,
+    def gen(passage_text):
+        prompt = (
+            prompt_tpl.replace("{passage}", passage_text)
+            .replace("{max_words}", str(max_per_chunk))
+            .replace("{band_min}", str(req.band_min))
+            .replace("{band_max}", str(req.band_max))
         )
-    except Exception as e:
-        raise HTTPException(502, f"Gemini loi: {e}")
+        # Use the live client (may change after rotate_api_key rebuilds it).
+        cli = _ns["client"]
+        last_err = None
+        attempts = 0
+        while attempts < len(_ns.get("GEMINI_API_KEYS", [1])) * 2:
+            try:
+                response = cli.models.generate_content(
+                    model="gemini-3.6-flash",
+                    contents=prompt,
+                )
+                break
+            except Exception as e:
+                last_err = e
+                if "429" in str(e) or "quota" in str(e).lower() or "RESOURCE_EXHAUSTED" in str(e):
+                    rotate_api_key()
+                    cli = _ns["client"]
+                    attempts += 1
+                    time.sleep(5)
+                else:
+                    raise
+        else:
+            raise last_err
+        raw = response.text or ""
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if not m:
+            raise ValueError(f"Gemini khong tra ve JSON: {raw[:300]}")
+        return json.loads(m.group(0))
 
-    raw = response.text or ""
-    # Try to extract JSON array from response
-    m = re.search(r"\[.*\]", raw, re.DOTALL)
-    if not m:
-        raise HTTPException(502, f"Gemini khong tra ve JSON: {raw[:300]}")
+    all_suggestions = []
+    if len(chunks) == 1:
+        try:
+            all_suggestions = gen(chunks[0])
+        except Exception as e:
+            raise HTTPException(502, f"Gemini loi: {e}")
+    else:
+        with ThreadPoolExecutor(max_workers=CONCURRENT_CHUNKS) as ex:
+            try:
+                results = list(ex.map(gen, chunks))
+            except Exception as e:
+                raise HTTPException(502, f"Gemini loi: {e}")
+        for r in results:
+            all_suggestions.extend(r if isinstance(r, list) else [])
 
-    try:
-        suggestions = json.loads(m.group(0))
-    except json.JSONDecodeError as e:
-        raise HTTPException(502, f"JSON khong hop le: {e}")
+    # Dedup by word (case-insensitive) — keep first occurrence (most important)
+    seen = set()
+    deduped = []
+    for s in all_suggestions:
+        w = str(s.get("word", "")).strip()
+        if not w or w.lower() in seen:
+            continue
+        seen.add(w.lower())
+        deduped.append(s)
+
+    # Cap to requested max_words
+    suggestions = deduped[: req.max_words]
 
     # Dedup against existing vocab
     existing_words = {
@@ -187,6 +292,7 @@ def suggest_words(req: SuggestRequest):
     return {
         "suggestions": results,
         "duplicates_skipped": duplicates,
+        "chunks_used": len(chunks),
     }
 
 

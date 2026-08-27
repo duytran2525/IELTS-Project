@@ -64,10 +64,14 @@
   // === Word Selection (double-click) ===
 
   function updateSelection() {
-    chrome.runtime.sendMessage({
-      type: "WORDS_SELECTED",
-      words: [...selectedWords],
-    });
+    try {
+      chrome.runtime.sendMessage({
+        type: "WORDS_SELECTED",
+        words: [...selectedWords],
+      });
+    } catch (err) {
+      // Extension context may be invalidated (after reload); ignore silently.
+    }
   }
 
   document.addEventListener("dblclick", (e) => {
