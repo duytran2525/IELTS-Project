@@ -390,9 +390,20 @@ def _get_rich_text(props, name):
     return rt[0].get("plain_text", "") if rt else ""
 
 
+# So tu toi da trong moi batch translate cho /translate-untranslated.
+# Giu nho de tranh prompt qua dai -> gemini thieu tu / timeout / ton quota.
+TRANSLATE_BATCH_SIZE = 20
+
+
 @app.post("/translate-untranslated")
-def translate_untranslated():
-    """Query Nga tu chua co Meaning (VN), batch translate va ghi de len Notion."""
+def translate_untranslated(batch_size: int = TRANSLATE_BATCH_SIZE):
+    """Query tu chua co Meaning (VN), chia batch (moi batch <= TRANSLATE_BATCH_SIZE),
+    translate tung batch va PATCH len Notion."""
+    from prompts.translate import build_translate_prompt
+
+    if batch_size < 1:
+        batch_size = TRANSLATE_BATCH_SIZE
+
     # Query pages with empty Meaning (VN)
     payload = {
         "page_size": 100,
@@ -406,10 +417,9 @@ def translate_untranslated():
     pages = resp.json().get("results", [])
 
     if not pages:
-        return {"translated": 0, "skipped": 0, "message": "Khong con tu nao can dich"}
+        return {"translated": 0, "failed": 0, "message": "Khong con tu nao can dich"}
 
     # Collect words + context
-    words = []
     pending = []
     for p in pages:
         props = p["properties"]
@@ -418,57 +428,68 @@ def translate_untranslated():
         if not word:
             continue
         context = _get_rich_text(props, "Context (Original Sentence)")
-        words.append({"word": word, "context": context})
-        pending.append({"page_id": p["id"], "word": word})
+        pending.append({"page_id": p["id"], "word": word, "context": context})
 
-    # Safely dump with UTF-8 escaping for JSON inline in prompt
-    words_json = json.dumps(words, ensure_ascii=False, default=str)
-
-    from prompts.translate import build_translate_prompt
-    prompt = build_translate_prompt(words_json)
-
-    try:
-        resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
-        raw = resp.text or ""
-        m = re.search(r"\[.*\]", raw, re.DOTALL)
-        if not m:
-            return {"translated": 0, "skipped": len(pending), "message": "Gemini khong tra ve JSON"}
-        translations = json.loads(m.group(0))
-    except Exception as e:
-        raise HTTPException(502, f"Loi dich: {e}")
-
-    # Map translations -> pages and update only Meaning (VN)
     translated = 0
     failed = 0
-    trans_by_word = {t.get("word", "").strip().lower(): t for t in translations}
-    for item in pending:
-        t = trans_by_word.get(item["word"].strip().lower())
-        if not t:
-            failed += 1
-            continue
-        meaning = (t.get("meaning_vi") or "").strip()
-        if not meaning:
-            failed += 1
-            continue
-        url = f"https://api.notion.com/v1/pages/{item['page_id']}"
-        patch = {"properties": {
-            "Meaning (VN)": {"rich_text": [{"text": {"content": meaning[:2000]}}]},
-        }}
+    total_batches = 0
+
+    # Split into batches and process each independently
+    for i in range(0, len(pending), batch_size):
+        batch = pending[i : i + batch_size]
+        total_batches += 1
+        words_json = json.dumps(
+            [{"word": it["word"], "context": it["context"]} for it in batch],
+            ensure_ascii=False,
+            default=str,
+        )
+        prompt = build_translate_prompt(words_json)
+
         try:
-            r = notion_request("PATCH", url, json=patch)
-            if r.status_code == 200:
-                translated += 1
-            else:
-                failed += 1
+            resp = client.models.generate_content(model="gemini-3.6-flash", contents=prompt)
+            raw = resp.text or ""
+            m = re.search(r"\[.*\]", raw, re.DOTALL)
+            if not m:
+                failed += len(batch)
+                continue
+            translations = json.loads(m.group(0))
         except Exception:
-            failed += 1
-        time.sleep(0.35)
+            failed += len(batch)
+            continue
+
+        trans_by_word = {t.get("word", "").strip().lower(): t for t in translations}
+        for item in batch:
+            t = trans_by_word.get(item["word"].strip().lower())
+            if not t:
+                failed += 1
+                continue
+            meaning = (t.get("meaning_vi") or "").strip()
+            if not meaning:
+                failed += 1
+                continue
+            url = f"https://api.notion.com/v1/pages/{item['page_id']}"
+            patch = {"properties": {
+                "Meaning (VN)": {"rich_text": [{"text": {"content": meaning[:2000]}}]},
+            }}
+            try:
+                r = notion_request("PATCH", url, json=patch)
+                if r.status_code == 200:
+                    translated += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+            time.sleep(0.35)
+
+        # Nghi giua cac batch, tranh quota
+        time.sleep(5)
 
     return {
         "translated": translated,
-        "skipped": len(pages) - translated - failed,
         "failed": failed,
-        "total_found": len(pages),
+        "total_found": len(pending),
+        "total_batches": total_batches,
+        "batch_size": batch_size,
     }
 @app.get("/confusable-db")
 def confusable_db():

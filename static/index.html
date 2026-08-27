@@ -133,6 +133,7 @@
     <button class="btn-outline" onclick="runPipeline('recheck')">Recheck</button>
     <button class="btn-outline" onclick="runPipeline('confusable')">Confusable</button>
     <button class="btn-outline" onclick="translateUntranslated()">Dịch từ chưa dịch</button>
+    <input id="translateBatchSize" type="number" value="20" min="1" max="50" style="width:70px;padding:8px 6px;" title="Số từ mỗi batch" />
   </div>
   <div id="pipelineStatus" class="status-info" style="margin-top:8px;"></div>
 </div>
@@ -380,7 +381,10 @@ async function translateUntranslated() {
   try {
     const resp = await fetch(API + "/translate-untranslated", {
       method: "POST",
-      headers: {"Content-Type": "application/json"}
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        batch_size: parseInt(document.getElementById("translateBatchSize").value) || 20
+      })
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -388,7 +392,7 @@ async function translateUntranslated() {
     }
     const data = await resp.json();
     statusEl.textContent = data.message ||
-      `Xong: dịch ${data.translated} từ, bỏ qua ${data.skipped} từ, lỗi ${data.failed || 0}`;
+      `Xong: dịch ${data.translated} từ (${data.total_batches || 0} batch), lỗi ${data.failed || 0}`;
     statusEl.className = "status-ok";
   } catch (e) {
     statusEl.textContent = `Lỗi: ${e.message}`;

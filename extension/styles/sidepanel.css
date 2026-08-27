@@ -61,6 +61,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 /* Pipeline */
 .pipeline-row { display: flex; gap: 6px; }
 .pipeline-row .btn-sm { flex: 1; text-align: center; }
+.pipeline-extra { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 
 /* Import row */
 .import-row { display: flex; gap: 8px; }

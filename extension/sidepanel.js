@@ -372,6 +372,9 @@ async function translateUntranslated() {
     const resp = await fetch(API + "/translate-untranslated", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        batch_size: parseInt(document.getElementById("translateBatchSize").value) || 20,
+      }),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -379,7 +382,8 @@ async function translateUntranslated() {
     }
     const data = await resp.json();
     statusEl.textContent =
-      data.message || `Xong: dịch ${data.translated} từ, lỗi ${data.failed || 0}`;
+      data.message ||
+      `Xong: dịch ${data.translated} từ (${data.total_batches || 0} batch), lỗi ${data.failed || 0}`;
     statusEl.className = "status-ok";
   } catch (e) {
     statusEl.textContent = "Lỗi: " + e.message;
